@@ -22,8 +22,11 @@ final class PlaybackTiming {
     }
     static List<String> videoArgs(int base,double speed,double nominal,boolean ptsKnown){
         ArrayList<String> a=new ArrayList<>();
-        if(constantCadence(base,ptsKnown)){a.add("-r");a.add(f(effectiveFps(base,speed,nominal)));a.add("-fps_mode");a.add("cfr");}
-        else{a.add("-fps_mode");a.add("passthrough");if(speed!=1){a.add("-enc_time_base");a.add("1:60000");a.add("-bsf:v");a.add("setts=duration=if(eq(NEXT_PTS\\,NOPTS)\\,1/("+f(nominal*speed)+"*TB)\\,max(1\\,NEXT_PTS-PTS))");}}
+        a.add("-fps_mode");a.add("passthrough");
+        if(constantCadence(base,ptsKnown)||speed!=1){
+            a.add("-enc_time_base");a.add("1:60000");
+            a.add("-bsf:v");a.add("setts=duration=if(eq(NEXT_PTS\\,NOPTS)\\,1/("+f(effectiveFps(base,speed,nominal))+"*TB)\\,max(1\\,NEXT_PTS-PTS))");
+        }
         return a;
     }
     /** Audio tempo must follow the selected timeline; chained filters avoid unsupported <0.5 factors. */

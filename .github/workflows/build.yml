@@ -35,6 +35,12 @@ jobs:
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$SDK/android-ndk-r27d" >> "$GITHUB_ENV"
           python -m pip install meson==1.6.1 ninja==1.11.1.3
+      - name: Host video processing smoke test
+        run: |
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update && sudo apt-get install -y ffmpeg; fi
+          tests/host-smoke.sh
+          tests/compare-recipe.sh
+          tests/timing.sh
       - name: Build native codecs
         run: |
           native/build-codecs.sh arm64-v8a
@@ -48,12 +54,6 @@ jobs:
             done
             file "app/src/main/jniLibs/$abi/"*.so
           done
-      - name: Host video processing smoke test
-        run: |
-          if ! command -v ffmpeg >/dev/null; then sudo apt-get update && sudo apt-get install -y ffmpeg; fi
-          tests/host-smoke.sh
-          tests/compare-recipe.sh
-          tests/timing.sh
       - name: Build signed APK
         env:
           KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}

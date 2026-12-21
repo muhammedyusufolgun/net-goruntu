@@ -17,7 +17,7 @@ src=d/"source.mp4"; out=d/"output.mp4"
 run([ff,"-v","error","-y","-f","lavfi","-i","testsrc2=size=96x64:rate=10","-f","lavfi","-i","sine=frequency=440:sample_rate=48000","-t","2","-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac",str(src)])
 source_hash=hashlib.sha256(src.read_bytes()).hexdigest()
 def frames(p):
-    return [s.split(",")[-1].strip() for s in run([ff,"-v","error","-i",str(p),"-map","0:v:0","-f","framemd5","-"]).decode().splitlines() if s and not s.startswith("#")]
+    return [s.split(",")[-1].strip() for s in run([ff,"-v","error","-i",str(p),"-map","0:v:0","-fps_mode","passthrough","-f","framemd5","-"]).decode().splitlines() if s and not s.startswith("#")]
 original=frames(src);assert len(original)==20
 for row in (d/"settings.tsv").read_text().splitlines():
     base,speed,graph,video,audio=row.split("\t")
