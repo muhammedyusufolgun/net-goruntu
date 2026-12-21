@@ -70,6 +70,17 @@ final class FfEngine {
         a.addAll(Arrays.asList("-map","0:v:0","-an","-vf",vf,"-frames:v","1","-fps_mode","passthrough","-c:v","png","-pix_fmt","rgb24","-threads","1","-f","image2","-update","1",out.getAbsolutePath()));run(ffmpeg,a,diag,null,false);
         if(!out.isFile()||out.length()==0)throw new IOException("Kare çözülemedi.");
     }
+    /** Decode the candidate window once, retaining the original frame order.
+     * The optional graph crops/scales only the temporary search images. */
+    void extractRange(File source,Meta meta,int lo,int hi,String graph,File directory,File diag,Progress progress)throws Exception{
+        ArrayList<String> a=ffInput(source,meta.force);int count=hi-lo+1;
+        String select="select=between(n\\,"+lo+"\\,"+hi+")";
+        a.addAll(Arrays.asList("-filter_threads","2","-map","0:v:0","-an","-vf",select+","+graph,
+                "-frames:v",Integer.toString(count),"-fps_mode","passthrough","-c:v","png","-pix_fmt","rgb24","-threads","1",
+                "-start_number","0","-progress","pipe:1","-nostats","-f","image2",new File(directory,"frame-%03d.png").getAbsolutePath()));
+        run(ffmpeg,a,diag,l->{if(l.startsWith("frame=")){double n=numeric(l.substring(6).trim());if(Double.isFinite(n))progress.update(Math.min(1,n/count),"Yakın kaynak kareler çözülüyor");}},false);
+        for(int i=0;i<count;i++)if(!new File(directory,String.format(Locale.US,"frame-%03d.png",i)).isFile())throw new IOException("Yakın kare dizisi eksik.");
+    }
     void preview(File png,String graph,File output,File diag)throws Exception {
         if(output.exists()&&!output.delete())throw new IOException("Önizleme dosyası yenilenemedi.");
         ArrayList<String> a=ffInput(png,"image2");

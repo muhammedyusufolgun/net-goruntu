@@ -44,18 +44,24 @@ final class Recipe {
     String graph(boolean presentation,boolean clip){return graph(presentation,clip,true);}
     String graph(boolean presentation,boolean clip,boolean includeDeinterlace){
         ArrayList<String> a=new ArrayList<>();
-        if(deinterlace&&includeDeinterlace)a.add("bwdif=mode=send_frame:parity=auto:deint=all");
+        if(deinterlace&&includeDeinterlace)a.add("bwdif=mode=send_frame:parity=auto:deint=interlaced");
         boolean detail=DetailMode.active(profiles),text=DetailMode.textual(profiles);
         // The selected ROI must drive the tonal stretch; do not normalize the background first.
         // Masked presentation copies keep full-image processing to retain original mask geometry.
         boolean earlyCrop=detail&&crop!=null&&(!presentation||masks.isEmpty());
         if(earlyCrop)a.add(rect(crop));
         if(detail){
+            // Restore spatial samples before contrast expansion; use a higher precision luma
+            // intermediate so negative lobes do not clip prematurely at each stage.
+            a.add("format=yuv444p16le");
+            if(noise>0)a.add("hqdn3d="+f(noise/90.0)+":"+f(noise/18.0)+":0.000001:0.000001");
+            DetailMode.sharpen(a,profiles,sharpness,noise);
+            // Tonal stretching is bounded, even when Normalize/Contrast are both selected.
+            if(text||normalize){
+                a.add("normalize=smoothing=0:independence=0:blackpt=0x181818:whitept=0xe7e7e7:strength="+(normalize?"0.68":"0.52"));
+            }
             a.add("format=yuv444p");
-            if(noise>0)a.add("hqdn3d="+f(noise/28.0)+":"+f(noise/17.0)+":0.000001:0.000001");
-            if(text||normalize){a.add("normalize=smoothing=0:independence=0:strength="+(normalize?"1":"0.82"));a.add("format=yuv444p");}
             if(brightness!=0||contrast!=0||gamma!=0)a.add("eq=brightness="+f(brightness/100.0)+":contrast="+f(Math.pow(2,contrast/100.0))+":gamma="+f(Math.pow(2,gamma/100.0)));
-            DetailMode.sharpen(a,profiles,sharpness);
         }else{
             if(brightness!=0||contrast!=0||gamma!=0)a.add("eq=brightness="+f(brightness/100.0)+":contrast="+f(Math.pow(2,contrast/100.0))+":gamma="+f(Math.pow(2,gamma/100.0)));
             if(normalize)a.add("normalize=smoothing=0:independence=0:strength=1");
@@ -72,7 +78,7 @@ final class Recipe {
         return a.isEmpty()?"null":String.join(",",a);
     }
     JSONObject json() throws JSONException {
-        JSONObject j=new JSONObject().put("brightness",brightness).put("contrast",contrast).put("gamma",gamma).put("sharpness",sharpness).put("noise_reduction",noise).put("grayscale",gray).put("normalize",normalize).put("deinterlace",deinterlace).put("rotation_clockwise",rotation).put("start_frame_zero_based",first).put("end_frame_inclusive_zero_based",last).put("limit_1080p",hdLimit).put("speed",speed).put("base_frame_rate",frameRate).put("timing_mode",frameRate==0?"source_timestamps":"sequential_source_frames").put("selected_profiles",profiles).put("generative_ai",false).put("preview_filtergraph",graph(false,false)).put("mp4_filtergraph_unmasked",graph(false,true)).put("mp4_filtergraph_presentation",graph(true,true));
+        JSONObject j=new JSONObject().put("brightness",brightness).put("contrast",contrast).put("gamma",gamma).put("sharpness",sharpness).put("noise_reduction",noise).put("grayscale",gray).put("normalize",normalize).put("deinterlace",deinterlace).put("rotation_clockwise",rotation).put("start_frame_zero_based",first).put("end_frame_inclusive_zero_based",last).put("limit_1080p",hdLimit).put("speed",speed).put("base_frame_rate",frameRate).put("timing_mode",frameRate==0?"source_timestamps":"sequential_source_frames").put("selected_profiles",profiles).put("blur_model",DetailMode.active(profiles)?"regularized_triangular_psf":"none").put("blur_model_width_px",DetailMode.active(profiles)?DetailMode.blurSize(profiles):0).put("blur_model_direction",DetailMode.active(profiles)?DetailMode.directionLabel(profiles):"none").put("generative_ai",false).put("preview_filtergraph",graph(false,false)).put("mp4_filtergraph_unmasked",graph(false,true)).put("mp4_filtergraph_presentation",graph(true,true));
         if(crop!=null)j.put("crop_normalized",rectJson(crop));if(outputViewport!=null)j.put("output_viewport_normalized",rectJson(outputViewport));
         JSONArray m=new JSONArray();for(RectF r:masks)m.put(rectJson(r));j.put("presentation_masks_normalized",m);return j;
     }

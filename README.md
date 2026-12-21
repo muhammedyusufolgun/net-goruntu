@@ -1,6 +1,13 @@
-# Net Görüntü – Video Çözümleyici 2.6.0
+# Net Görüntü – Video Çözümleyici 2.7.0
 
 Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır; internet izni yoktur.
+
+## 2.7.0 dengeli, model tabanlı bulanıklık azaltma
+- Plaka/Yazı/iz profilleri artık çoklu seçimde üst üste sertleştirme yerine tek düzenlileştirilmiş ters konvolüsyon kullanır. Ton genişletme ve gürültü azaltma sınırlandırılır; 16 bit ara işlem kullanılır.
+- Bulanıklık Oto/3/5/7 px: üçgen yayılım modelinin en küçük kareler ve düzenlileştirme ile sonlu ters filtresi. Oto, seçilen bölgenin kaynak kenar yayılımına göre yaklaşık yön/genişlik seçer; fiziksel kamera bulanıklığını kesin ölçtüğünü iddia etmez.
+- Yatay veya dikey tek yön seçimi korunur; iki yön/otomatik seçimde baskın yön ipucu kullanılır. Çok kuvvetli gürültü veya çözünürlük kaybından olmayan karakter geri kazanılamaz. Karşılaştırma ve orijinal saklanmalıdır.
+- Deinterlace yalnız FFmpeg tarafından taramalı işaretlenen karelerde uygulanır; progresif kareler değişmez. Net kare arama: seçili alanda ±15 kare, tek çözümleme; kaynak kenar kalitesi karşılaştırması.
+- Etkin kaynak alanın gerçek piksel ölçüsü, seçilen model ve yön ekranda belirtilir.
 
 ## 2.6.0 yazı, plaka ve yönlü iz iyileştirme
 - Plaka ve Yazı: düşük kontrastlı karakterler için seçili alan üzerinde ton aralığı genişletme, düşük gürültü giderme ve luma tabanlı çok ölçekli keskinleştirme. Alan seçilmezse bütün kare işlenir.

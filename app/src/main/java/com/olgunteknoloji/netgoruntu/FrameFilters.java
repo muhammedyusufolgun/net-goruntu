@@ -51,6 +51,20 @@ final class FrameFilters {
     }
     static double sharpScore(Bitmap original) {
         int w=original.getWidth(),h=original.getHeight();float sc=Math.min(1f,640f/Math.max(w,h));
-        Bitmap b=sc==1?original:Bitmap.createScaledBitmap(original,Math.max(1,Math.round(w*sc)),Math.max(1,Math.round(h*sc)),true);w=b.getWidth();h=b.getHeight();int[] p=new int[w*h];b.getPixels(p,0,w,0,0,w,h);if(b!=original)b.recycle();double sum=0,sum2=0;long n=0;for(int y=1;y<h-1;y++)for(int x=1;x<w-1;x++){int i=y*w+x,v=4*lum(p[i])-lum(p[i-1])-lum(p[i+1])-lum(p[i-w])-lum(p[i+w]);sum+=v;sum2+=(double)v*v;n++;}return n==0?0:sum2/n-Math.pow(sum/n,2);
+        Bitmap b=sc==1?original:Bitmap.createScaledBitmap(original,Math.max(1,Math.round(w*sc)),Math.max(1,Math.round(h*sc)),true);
+        w=b.getWidth();h=b.getHeight();int[] p=new int[w*h];b.getPixels(p,0,w,0,0,w,h);if(b!=original)b.recycle();
+        if(w<3||h<3)return 0;
+        for(int i=0;i<p.length;i++)p[i]=lum(p[i]);
+        double edge=0,noise=0;long n=0;
+        for(int y=1;y<h-1;y++)for(int x=1;x<w-1;x++){
+            int i=y*w+x;
+            double gx=(p[i-w+1]+2*p[i+1]+p[i+w+1]-p[i-w-1]-2*p[i-1]-p[i+w-1])/8.0;
+            double gy=(p[i+w-1]+2*p[i+w]+p[i+w+1]-p[i-w-1]-2*p[i-w]-p[i-w+1])/8.0;
+            double g=Math.sqrt(gx*gx+gy*gy);
+            if(g>3)edge+=Math.min(g,80)*Math.min(g,80);
+            if(g<10)noise+=Math.abs(4*p[i]-p[i-1]-p[i+1]-p[i-w]-p[i+w])/4.0;
+            n++;
+        }
+        return n==0?0:(edge/n)/(1+noise/n);
     }
 }
