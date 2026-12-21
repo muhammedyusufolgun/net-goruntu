@@ -85,6 +85,14 @@ public final class TemporalTest {
         engine.begin();String summary=engine.temporalFrame(source,meta,r,5,N,W,H,new File(dir,"frame.yuv"),diag);
         engine.temporalPreview(new File(dir,"frame.yuv"),W,H,r.graph(false,false,false),new File(dir,"preview.png"),diag);
         System.out.println("Preview: "+summary);
+        Recipe deint=new Recipe(0,0,0,45,0,false,false,true,0,area,Collections.emptyList(),0,N-1,false,1,TemporalFusion.FLAG);
+        require(deint.temporalEnabled()&&!deint.reference().deinterlace,"deinterlace disabled fusion or changed reference");
+        String ds=engine.temporalFrame(source,meta,deint,5,N,W,H,new File(dir,"deint.yuv"),diag);
+        require(summary.equals(ds)&&Arrays.equals(Files.readAllBytes(new File(dir,"frame.yuv").toPath()),Files.readAllBytes(new File(dir,"deint.yuv").toPath())),"progressive source was altered or fusion bypassed");
+        engine.temporalTranscode(source,meta,deint,false,true,W,H,idx,new File(dir,"deint.mp4"),diag,new File(dir,"deint.tsv"),(f,l)->{});
+        require(Files.readAllLines(new File(dir,"deint.tsv").toPath()).size()==N+1,"deint comparison fusion log missing");
+        System.out.println("PASS deinterlace + multi-frame fusion; progressive samples unchanged, independent reference decoder.");
+
         engine.temporalTranscode(source,meta,r,false,false,W,H,idx,new File(dir,"processed.mp4"),diag,new File(dir,"processed.tsv"),(f,l)->{});
         engine.temporalTranscode(source,meta,r,false,true,W,H,idx,new File(dir,"compare.mp4"),diag,new File(dir,"compare.tsv"),(f,l)->{});
         // The source has VFR timestamps. Fixed fps and slow motion are tested independently.

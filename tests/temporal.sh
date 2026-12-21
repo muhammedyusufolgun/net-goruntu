@@ -20,10 +20,10 @@ def probe(p):
     return json.loads(subprocess.check_output([fp,'-v','error','-select_streams','v:0','-show_frames','-show_streams','-of','json',str(p)]))
 src=probe(d/'source.mkv'); ts=[float(f['pts_time']) for f in src['frames']]
 assert len(ts)==12
-for name in ['processed','compare','slow','audio']:
+for name in ['processed','compare','slow','audio','deint']:
     p=probe(d/(name+'.mp4')); frames=p['frames']; v=p['streams'][0]
     assert len(frames)==12 and v['codec_name']=='h264', (name,len(frames))
-    assert (v['width'],v['height'])==((140,44) if name=="compare" else (70,44)),(name,v['width'],v['height'])
+    assert (v['width'],v['height'])==((140,44) if name in ("compare","deint") else (70,44)),(name,v['width'],v['height'])
     desired=[i*.1 for i in range(12)] if name=='slow' else ts
     actual=[float(f['pts_time']) for f in frames]
     assert max(abs(a-b) for a,b in zip(actual,desired))<.001,(name,actual,desired)

@@ -10,14 +10,14 @@ import java.util.*;
 final class FfEngine {
     interface Lines { void line(String line) throws Exception; }
     interface Progress { void update(double fraction,String label); }
-    final File ffmpeg,ffprobe; volatile Process running,auxiliary; volatile boolean cancelled;
+    final File ffmpeg,ffprobe; volatile Process running,auxiliary,referenceDecoder; volatile boolean cancelled;
     static final int RECORD=31; // pts float64, dts float64, byte pos int64, key boolean, pict char, last key int32
     static final class Meta { JSONObject json; double duration=Double.NaN,fps=Double.NaN,start=Double.NaN; int width,height; boolean audio,interlaced; String codec="",container="",force=""; }
     static final class At { final int index,keyIndex; final double pts,dts; final long pos; final boolean key; final char type;
         At(int i,double p,double d,long a,boolean k,char t,int ki){index=i;pts=p;dts=d;pos=a;key=k;type=t;keyIndex=ki;} }
     FfEngine(Context c){File d=new File(c.getApplicationInfo().nativeLibraryDir);ffmpeg=new File(d,"libffmpeg.so");ffprobe=new File(d,"libffprobe.so");}
     FfEngine(File ffmpeg,File ffprobe){this.ffmpeg=ffmpeg;this.ffprobe=ffprobe;}
-    void begin(){cancelled=false;} void cancel(){cancelled=true;Process p=running;if(p!=null)p.destroy();Process q=auxiliary;if(q!=null)q.destroy();}
+    void begin(){cancelled=false;} void cancel(){cancelled=true;Process p=running;if(p!=null)p.destroy();Process q=auxiliary;if(q!=null)q.destroy();Process ref=referenceDecoder;if(ref!=null)ref.destroy();}
     void check()throws IOException{if(cancelled||Thread.currentThread().isInterrupted())throw new IOException("İşlem iptal edildi.");}
     int run(File executable,List<String> args,File diagnostic,Lines stdout,boolean allowPartial)throws Exception {
         check();if(!executable.isFile()||!executable.canExecute())throw new IOException("Bu cihaz mimarisi için video motoru bulunamadı.");
@@ -117,11 +117,12 @@ final class FfEngine {
             else while(r.readLine()!=null){}
         }catch(Exception ignored){}},"temporal-video-pipe");t.start();return t;
     }
-    ArrayList<String> rawArgs(File source,Meta meta,int lo,int hi){
+    ArrayList<String> rawArgs(File source,Meta meta,int lo,int hi){return rawArgs(source,meta,lo,hi,false);}
+    ArrayList<String> rawArgs(File source,Meta meta,int lo,int hi,boolean deinterlace){
         ArrayList<String> a=ffInput(source,meta.force);
         String pick=lo==0?"null":"select=between(n\\,"+lo+"\\,"+hi+")";
         // Standardize temporary luma to limited-range I420; no spatial resampling.
-        a.addAll(Arrays.asList("-filter_threads","1","-map","0:v:0","-an","-vf",pick+",scale=w=iw:h=ih:out_range=tv,format=yuv420p",
+        a.addAll(Arrays.asList("-filter_threads","1","-map","0:v:0","-an","-vf",(deinterlace?"bwdif=mode=send_frame:parity=auto:deint=interlaced,":"")+pick+",scale=w=iw:h=ih:out_range=tv,format=yuv420p",
                 "-frames:v",Integer.toString(hi-lo+1),"-fps_mode","passthrough","-c:v","rawvideo","-pix_fmt","yuv420p","-threads","1","-f","rawvideo","pipe:1"));
         return a;
     }
@@ -141,7 +142,7 @@ final class FfEngine {
         check();int size=TemporalFusion.size(w,h);
         if((long)size*7>Runtime.getRuntime().maxMemory()*0.65)throw new IOException("Çok kare için cihaz belleği yetersiz. Tek kare filtreleri kullanılabilir.");
         int lo=Math.max(0,frame-TemporalFusion.RADIUS),hi=Math.min(total-1,frame+TemporalFusion.RADIUS);
-        Process p=launch(rawArgs(source,meta,lo,hi));running=p;Thread err=drain(p.getErrorStream(),diag,true);
+        Process p=launch(rawArgs(source,meta,lo,hi,r.deinterlace));running=p;Thread err=drain(p.getErrorStream(),diag,true);
         try(InputStream input=new BufferedInputStream(p.getInputStream(),65536)){
             List<byte[]> window=new ArrayList<>();
             for(int i=lo;i<=hi;i++){byte[] f=new byte[size];readRaw(input,f);window.add(f);}
@@ -180,16 +181,19 @@ final class FfEngine {
         a.addAll(Arrays.asList("-c:v","libx264","-bf","0","-preset","veryfast","-crf","16","-pix_fmt","yuv420p","-threads","3"));
         if(meta.audio){a.addAll(Arrays.asList("-map","1:a:0?","-af","atrim=start="+Recipe.f(relStart)+":end="+Recipe.f(relEnd)+",asetpts=PTS-"+Recipe.f(relStart)+"/TB"+PlaybackTiming.audioTempo(PlaybackTiming.audioFactor(r.frameRate,r.speed,fps,known,total,relEnd-relStart)),"-c:a","aac","-b:a","160k"));}else a.add("-an");
         a.addAll(Arrays.asList("-map_metadata","1","-map_chapters","-1","-use_editlist","1","-movflags","+faststart","-nostats","-f","mp4",out.getAbsolutePath()));
-        Process decoder=null,encoder=null;Thread de=null,ee=null,eo=null;
+        Process decoder=null,encoder=null,refDecoder=null;Thread de=null,ee=null,eo=null,re=null;
         try{
-            decoder=launch(rawArgs(source,meta,0,total-1));running=decoder;de=drain(decoder.getErrorStream(),diag,true);
+            decoder=launch(rawArgs(source,meta,0,total-1,r.deinterlace));running=decoder;de=drain(decoder.getErrorStream(),diag,true);
+            // With field correction, decode an independent untouched reference stream
+            // for the left comparison pane. No deinterlaced pixels enter its image.
+            if(comparison&&r.deinterlace){refDecoder=launch(rawArgs(source,meta,0,total-1,false));referenceDecoder=refDecoder;re=drain(refDecoder.getErrorStream(),diag,true);}
             encoder=launch(a);auxiliary=encoder;ee=drain(encoder.getErrorStream(),diag,true);eo=drain(encoder.getInputStream(),diag,false);
-            try(InputStream input=new BufferedInputStream(decoder.getInputStream(),65536);OutputStream output=new BufferedOutputStream(encoder.getOutputStream(),65536);
+            try(InputStream input=new BufferedInputStream(decoder.getInputStream(),65536);InputStream refInput=refDecoder==null?null:new BufferedInputStream(refDecoder.getInputStream(),65536);OutputStream output=new BufferedOutputStream(encoder.getOutputStream(),65536);
                 BufferedWriter log=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(audit),StandardCharsets.UTF_8))){
                 log.write("frame\tpts_100us\tpts_fallback\twindow_first\twindow_last\taccepted_tiles_by_window_frame\tchanged_luma\n");
                 TemporalMatroska mux=new TemporalMatroska(output,w,h,comparison?2:1,fps);
                 List<byte[]> window=new ArrayList<>();ArrayDeque<byte[]> pool=new ArrayDeque<>();int base=0,next=0;long prior=-1;
-                TemporalFusion.Area roi=temporalArea(r,w,h);
+                TemporalFusion.Area roi=temporalArea(r,w,h);byte[] rawReference=refInput==null?null:new byte[size];
                 for(int i=0;i<total;i++){
                     check();int lo=Math.max(0,i-TemporalFusion.RADIUS),hi=Math.min(total-1,i+TemporalFusion.RADIUS);
                     while(base<lo){pool.add(window.remove(0));base++;}
@@ -199,18 +203,20 @@ final class FfEngine {
                     At at=frameAt(idx,i);boolean fallback=!known||!Double.isFinite(at.pts);
                     long tick=fallback?(prior<0?0:prior+Math.max(1,Math.round(step*TemporalMatroska.TICKS_PER_SECOND))):Math.round((at.pts-first.pts)*TemporalMatroska.TICKS_PER_SECOND);
                     if(tick<=prior||tick<0){tick=prior+Math.max(1,Math.round(step*TemporalMatroska.TICKS_PER_SECOND));fallback=true;}
-                    mux.frame(tick,comparison?new byte[][]{window.get(center),result.pixels}:new byte[][]{result.pixels});prior=tick;
+                    if(refInput!=null)readRaw(refInput,rawReference);
+                    mux.frame(tick,comparison?new byte[][]{rawReference==null?window.get(center):rawReference,result.pixels}:new byte[][]{result.pixels});prior=tick;
                     log.write(i+"\t"+tick+"\t"+fallback+"\t"+lo+"\t"+hi+"\t"+Arrays.toString(result.accepted)+"\t"+result.changed+"\n");
                     progress.update((i+1.0)/total,"Çok kare hizalanıyor • "+(i+1)+"/"+total);
                 }
-                verifyRawEnd(decoder,input);output.flush();
+                verifyRawEnd(decoder,input);if(refInput!=null)verifyRawEnd(refDecoder,refInput);output.flush();
             }
             int rc=encoder.waitFor();check();if(rc!=0||!out.isFile()||out.length()==0)throw new IOException("Çok kare MP4 kodlanamadı ("+rc+").");return a;
         }finally{
             if(decoder!=null&&decoder.isAlive())decoder.destroyForcibly();
             if(encoder!=null&&encoder.isAlive())encoder.destroyForcibly();
-            running=null;auxiliary=null;
-            for(Thread t:new Thread[]{de,ee,eo})if(t!=null)t.join(1000);
+            if(refDecoder!=null&&refDecoder.isAlive())refDecoder.destroyForcibly();
+            running=null;auxiliary=null;referenceDecoder=null;
+            for(Thread t:new Thread[]{de,ee,eo,re})if(t!=null)t.join(1000);
         }
     }
     /** Verify decoded video frames and persist detailed metadata; returns the verified frame count. */
