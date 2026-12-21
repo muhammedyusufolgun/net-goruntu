@@ -7,7 +7,7 @@ import java.util.*;
 /** Non-destructive, immutable processing recipe; exact FFmpeg filter strings are exported. */
 final class Recipe {
     final int brightness,contrast,gamma,sharpness,noise,rotation; final boolean gray,normalize,deinterlace;
-    final RectF crop,outputViewport; final ArrayList<RectF> masks; final int first,last; final boolean hdLimit; final double speed; final int profiles;
+    final RectF crop,outputViewport; final ArrayList<RectF> masks; final int first,last; final boolean hdLimit; final double speed; final int profiles,frameRate;
     Recipe(int b,int c,int g,int s,int n,boolean gray,boolean norm,boolean deint,int rot,RectF area,List<RectF> masks,int first,int last,boolean hd){
         this(b,c,g,s,n,gray,norm,deint,rot,area,masks,first,last,hd,1.0,0);
     }
@@ -15,18 +15,24 @@ final class Recipe {
         this(b,c,g,s,n,gray,norm,deint,rot,area,masks,first,last,hd,speed,profiles,null);
     }
     Recipe(int b,int c,int g,int s,int n,boolean gray,boolean norm,boolean deint,int rot,RectF area,List<RectF> masks,int first,int last,boolean hd,double speed,int profiles,RectF viewport){
-        outputViewport=viewport==null?null:new RectF(viewport);
-        brightness=b;contrast=c;gamma=g;sharpness=s;noise=n;this.gray=gray;normalize=norm;deinterlace=deint;rotation=rot;crop=area==null?null:new RectF(area);this.masks=new ArrayList<>();for(RectF r:masks)this.masks.add(new RectF(r));this.first=first;this.last=last;hdLimit=hd;this.speed=speed==0.5?0.5:1.0;this.profiles=profiles;
+        this(b,c,g,s,n,gray,norm,deint,rot,area,masks,first,last,hd,speed,profiles,viewport,0);
+    }
+    Recipe(int b,int c,int g,int s,int n,boolean gray,boolean norm,boolean deint,int rot,RectF area,List<RectF> masks,int first,int last,boolean hd,double speed,int profiles,RectF viewport,int fps){
+        outputViewport=viewport==null?null:new RectF(viewport);frameRate=PlaybackTiming.rate(fps);
+        brightness=b;contrast=c;gamma=g;sharpness=s;noise=n;this.gray=gray;normalize=norm;deinterlace=deint;rotation=rot;crop=area==null?null:new RectF(area);this.masks=new ArrayList<>();for(RectF r:masks)this.masks.add(new RectF(r));this.first=first;this.last=last;hdLimit=hd;this.speed=PlaybackTiming.speed(speed);this.profiles=profiles;
     }
     Recipe withViewport(RectF viewport){
-        return new Recipe(brightness,contrast,gamma,sharpness,noise,gray,normalize,deinterlace,rotation,crop,masks,first,last,hdLimit,speed,profiles,viewport);
+        return new Recipe(brightness,contrast,gamma,sharpness,noise,gray,normalize,deinterlace,rotation,crop,masks,first,last,hdLimit,speed,profiles,viewport,frameRate);
     }
     Recipe withHdLimit(){
-        return new Recipe(brightness,contrast,gamma,sharpness,noise,gray,normalize,deinterlace,rotation,crop,masks,first,last,true,speed,profiles,outputViewport);
+        return new Recipe(brightness,contrast,gamma,sharpness,noise,gray,normalize,deinterlace,rotation,crop,masks,first,last,true,speed,profiles,outputViewport,frameRate);
+    }
+    Recipe withTiming(double speed,int fps){
+        return new Recipe(brightness,contrast,gamma,sharpness,noise,gray,normalize,deinterlace,rotation,crop,masks,first,last,hdLimit,speed,profiles,outputViewport,fps);
     }
     /** Geometry and playback speed are shared for a fair comparison; no enhancement or mask is applied. */
     Recipe reference(){
-        return new Recipe(0,0,0,0,0,false,false,false,rotation,crop,Collections.emptyList(),first,last,hdLimit,speed,0);
+        return new Recipe(0,0,0,0,0,false,false,false,rotation,crop,Collections.emptyList(),first,last,hdLimit,speed,0,null,frameRate);
     }
     String comparisonGraph(boolean presentation,String timing){
         // Limit only the temporary preview composite, never the exported processed video.
@@ -42,7 +48,7 @@ final class Recipe {
         if(brightness!=0||contrast!=0||gamma!=0)a.add("eq=brightness="+f(brightness/100.0)+":contrast="+f(Math.pow(2,contrast/100.0))+":gamma="+f(Math.pow(2,gamma/100.0)));
         if(normalize)a.add("normalize=smoothing=0:independence=0:strength=1");
         if(noise>0)a.add("hqdn3d="+f(noise/12.5)+":"+f(noise/18.75)+":0.000001:0.000001");
-        if(sharpness>0){a.add("unsharp=5:5:"+f(sharpness/65.0)+":5:5:0");a.add("unsharp=3:3:"+f(sharpness/115.0)+":3:3:0");}
+        if(sharpness>0){a.add("unsharp=5:5:"+f(sharpness/85.0)+":5:5:0");a.add("cas=strength="+f(sharpness/115.0)+":planes=1");a.add("unsharp=3:3:"+f(sharpness/185.0)+":3:3:0");}
         if(gray)a.add("format=gray");
         if(presentation)for(RectF r:masks)a.add("drawbox=x=iw*"+f(r.left)+":y=ih*"+f(r.top)+":w=max(1\\,iw*"+f(r.width())+"):h=max(1\\,ih*"+f(r.height())+"):color=black:t=fill");
         if(crop!=null)a.add(rect(crop));
@@ -53,7 +59,7 @@ final class Recipe {
         return a.isEmpty()?"null":String.join(",",a);
     }
     JSONObject json() throws JSONException {
-        JSONObject j=new JSONObject().put("brightness",brightness).put("contrast",contrast).put("gamma",gamma).put("sharpness",sharpness).put("noise_reduction",noise).put("grayscale",gray).put("normalize",normalize).put("deinterlace",deinterlace).put("rotation_clockwise",rotation).put("start_frame_zero_based",first).put("end_frame_inclusive_zero_based",last).put("limit_1080p",hdLimit).put("speed",speed).put("selected_profiles",profiles).put("generative_ai",false).put("preview_filtergraph",graph(false,false)).put("mp4_filtergraph_unmasked",graph(false,true)).put("mp4_filtergraph_presentation",graph(true,true));
+        JSONObject j=new JSONObject().put("brightness",brightness).put("contrast",contrast).put("gamma",gamma).put("sharpness",sharpness).put("noise_reduction",noise).put("grayscale",gray).put("normalize",normalize).put("deinterlace",deinterlace).put("rotation_clockwise",rotation).put("start_frame_zero_based",first).put("end_frame_inclusive_zero_based",last).put("limit_1080p",hdLimit).put("speed",speed).put("base_frame_rate",frameRate).put("timing_mode",frameRate==0?"source_timestamps":"sequential_source_frames").put("selected_profiles",profiles).put("generative_ai",false).put("preview_filtergraph",graph(false,false)).put("mp4_filtergraph_unmasked",graph(false,true)).put("mp4_filtergraph_presentation",graph(true,true));
         if(crop!=null)j.put("crop_normalized",rectJson(crop));if(outputViewport!=null)j.put("output_viewport_normalized",rectJson(outputViewport));
         JSONArray m=new JSONArray();for(RectF r:masks)m.put(rectJson(r));j.put("presentation_masks_normalized",m);return j;
     }

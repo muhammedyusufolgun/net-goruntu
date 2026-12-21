@@ -83,11 +83,12 @@ final class FfEngine {
         double relStart=Double.isFinite(start.pts)&&Double.isFinite(meta.start)?Math.max(0,start.pts-meta.start):(Double.isFinite(start.pts)?Math.max(0,start.pts):first/nominalFps);
         double relEnd=Double.isFinite(end.pts)&&Double.isFinite(meta.start)?Math.max(relStart+endStep,end.pts-meta.start+endStep):(Double.isFinite(end.pts)?Math.max(relStart+endStep,end.pts+endStep):(last+1)/nominalFps);
         long totalFrames=(long)last-first+1;
-        String ptsFilter=Double.isFinite(start.pts)&&Double.isFinite(end.pts)?"setpts=(PTS-STARTPTS)/"+Recipe.f(recipe.speed):"setpts=N/("+Recipe.f(nominalFps*recipe.speed)+"*TB)";String timing="trim=start_frame="+first+":end_frame="+(last+1)+","+ptsFilter;
+        boolean ptsKnown=Double.isFinite(start.pts)&&Double.isFinite(end.pts);String timing=PlaybackTiming.filter(first,last,recipe.frameRate,recipe.speed,nominalFps,ptsKnown);
         if(comparison)a.addAll(Arrays.asList("-filter_complex_threads","2","-filter_complex",recipe.comparisonGraph(presentation,timing),"-map","[comparison]"));
         else a.addAll(Arrays.asList("-filter_threads","2","-map","0:v:0","-vf",recipe.graph(presentation,true)+","+timing));
-        a.addAll(Arrays.asList("-fps_mode","passthrough","-c:v","libx264","-bf","0","-preset","veryfast","-crf","16","-pix_fmt","yuv420p","-threads","3"));
-        if(meta.audio){a.addAll(Arrays.asList("-map","0:a:0?","-af","atrim=start="+Recipe.f(relStart)+":end="+Recipe.f(relEnd)+",asetpts=PTS-"+Recipe.f(relStart)+"/TB"+(recipe.speed<1?",atempo="+Recipe.f(recipe.speed):""),"-c:a","aac","-b:a","160k"));}else a.add("-an");
+        a.addAll(PlaybackTiming.videoArgs(recipe.frameRate,recipe.speed,nominalFps,ptsKnown));
+        a.addAll(Arrays.asList("-c:v","libx264","-bf","0","-preset","veryfast","-crf","16","-pix_fmt","yuv420p","-threads","3"));
+        if(meta.audio){a.addAll(Arrays.asList("-map","0:a:0?","-af","atrim=start="+Recipe.f(relStart)+":end="+Recipe.f(relEnd)+",asetpts=PTS-"+Recipe.f(relStart)+"/TB"+PlaybackTiming.audioTempo(PlaybackTiming.audioFactor(recipe.frameRate,recipe.speed,nominalFps,ptsKnown,totalFrames,relEnd-relStart)),"-c:a","aac","-b:a","160k"));}else a.add("-an");
         a.addAll(Arrays.asList("-map_metadata","0","-map_chapters","-1","-use_editlist","0","-movflags","+faststart","-progress","pipe:1","-nostats","-f","mp4",out.getAbsolutePath()));
         run(ffmpeg,a,diag,l->{if(l.startsWith("frame=")){double v=numeric(l.substring(6).trim());if(Double.isFinite(v))progress.update(Math.min(.99,v/Math.max(1,totalFrames)),"MP4 kodlanıyor • "+Math.round(v)+"/"+totalFrames+" kare");}},false);
         if(out.length()==0)throw new IOException("MP4 oluşturulamadı.");return a;

@@ -8,13 +8,17 @@ SRC=app/src/main/java/com/olgunteknoloji/netgoruntu/Recipe.java
 VIEW=app/src/main/java/com/olgunteknoloji/netgoruntu/Viewport.java
 TEST=tests/com/olgunteknoloji/netgoruntu/ComparisonRecipeTest.java
 mkdir -p "$D/classes"
-if command -v javac >/dev/null; then javac -cp "$JAR" -d "$D/classes" tests/android/graphics/RectF.java "$SRC" "$VIEW" "$TEST"
-else java -jar "${ECJ_JAR:?Set ECJ_JAR for host test}" -1.8 -cp "$JAR" -d "$D/classes" tests/android/graphics/RectF.java "$SRC" "$VIEW" "$TEST"; fi
+TIMING=app/src/main/java/com/olgunteknoloji/netgoruntu/PlaybackTiming.java
+SOURCES=(tests/android/graphics/RectF.java "$SRC" "$VIEW" "$TIMING" "$TEST")
+if [[ -f "$JAR" ]]; then CP="$JAR"; else CP="$D/classes"; SOURCES+=(tests/host-stubs/org/json/*.java); fi
+if command -v javac >/dev/null; then javac -cp "$CP" -d "$D/classes" "${SOURCES[@]}"
+elif [[ -n "${ECJ_JAR:-}" ]]; then java -jar "$ECJ_JAR" -1.8 -cp "$CP" -d "$D/classes" "${SOURCES[@]}"
+else java -m jdk.compiler/com.sun.tools.javac.Main -cp "$CP" -d "$D/classes" "${SOURCES[@]}"; fi
 FFMPEG="${FFMPEG:-ffmpeg}"; FFPROBE="${FFPROBE:-ffprobe}"
 "$FFMPEG" -v error -y -f lavfi -i testsrc2=size=320x240:rate=10 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 2 -c:v libx264 -pix_fmt yuv420p -c:a aac "$D/source.mp4"
 source_hash="$(sha256sum "$D/source.mp4" | cut -d' ' -f1)"
 for mode in normal slow; do
-    graph="$(java -cp "$D/classes:$JAR" com.olgunteknoloji.netgoruntu.ComparisonRecipeTest "$mode")"
+    graph="$(java -cp "$D/classes:$CP" com.olgunteknoloji.netgoruntu.ComparisonRecipeTest "$mode")"
     audio="atrim=start=0.000000:end=2.000000,asetpts=PTS-0.000000/TB"; if [[ "$mode" == slow ]]; then audio="$audio,atempo=0.5"; fi
     "$FFMPEG" -v error -y -filter_complex_threads 2 -i "$D/source.mp4" -filter_complex "$graph" -map '[comparison]' -fps_mode passthrough -c:v libx264 -bf 0 -preset veryfast -crf 18 -pix_fmt yuv420p -threads 3 -map 0:a:0 -af "$audio" -c:a aac -b:a 160k -map_metadata 0 -map_chapters -1 -use_editlist 0 -movflags +faststart "$D/$mode.mp4"
     "$FFPROBE" -v error -count_frames -show_streams -of json "$D/$mode.mp4" > "$D/$mode.json"
@@ -40,12 +44,12 @@ print(f"PASS {sys.argv[3]}: {w}x{h}, all 20 frames, synchronized source/filtered
 CHECK
 done
 # CCTV/silent recordings must also preserve every frame.
-graph="$(java -cp "$D/classes:$JAR" com.olgunteknoloji.netgoruntu.ComparisonRecipeTest normal)"
+graph="$(java -cp "$D/classes:$CP" com.olgunteknoloji.netgoruntu.ComparisonRecipeTest normal)"
 "$FFMPEG" -v error -y -filter_complex_threads 2 -i "$D/source.mp4" -filter_complex "$graph" -map '[comparison]' -fps_mode passthrough -c:v libx264 -bf 0 -preset veryfast -crf 18 -pix_fmt yuv420p -threads 3 -an -use_editlist 0 -movflags +faststart "$D/silent.mp4"
 "$FFPROBE" -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames -of csv=p=0 "$D/silent.mp4" | grep -qx 20
 echo "PASS silent comparison: all 20 frames."
 # Save the actual zoomed/panned visible region as a single processed clip.
-graph="$(java -cp "$D/classes:$JAR" com.olgunteknoloji.netgoruntu.ComparisonRecipeTest zoom)"
+graph="$(java -cp "$D/classes:$CP" com.olgunteknoloji.netgoruntu.ComparisonRecipeTest zoom)"
 "$FFMPEG" -v error -y -i "$D/source.mp4" -vf "$graph" -map 0:v:0 -an -fps_mode passthrough -c:v libx264 -bf 0 -preset veryfast -crf 16 -pix_fmt yuv420p -use_editlist 0 -movflags +faststart "$D/zoom.mp4"
 "$FFPROBE" -v error -select_streams v:0 -count_frames -show_entries stream=width,height,nb_read_frames -of csv=p=0 "$D/zoom.mp4" | grep -qx '160,120,20'
 echo "PASS: normalized zoom is preserved on orientation-size change; zoomed export crops the selected 160x120 region and retains 20 frames."
