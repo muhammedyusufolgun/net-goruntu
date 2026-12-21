@@ -32,7 +32,8 @@ public final class MainActivity extends Activity {
     int selectedGoal=AnalysisPreset.NONE;TextView goalStatus;Button manualGoal,resetFilterButton;
     final Runnable previewTask=this::runPreview;
     int filterResumeMs=-1;
-    final Runnable filterRestart=()->{int ms=filterResumeMs;filterResumeMs=-1;if(ms>=0&&loaded&&!busy&&!destroyed)prepareVideo(false,viewer.mode,ms);};
+    final Runnable filterRestart=this::restartFilteredPlayback;
+    void restartFilteredPlayback(){int ms=filterResumeMs;filterResumeMs=-1;if(ms>=0&&loaded&&!busy&&!destroyed)prepareVideo(false,viewer.mode,ms);}
     void cancelFilterRestart(){filterResumeMs=-1;ui.removeCallbacks(filterRestart);}
     final Runnable timingRestart=()->{boolean pending=timingResumePending;timingResumePending=false;if(pending&&loaded&&!busy&&!destroyed)prepareVideo(false);};
     CompareView viewer;FrameLayout imagePanel;ZoomPlayer playback;LinearLayout rootLayout,fixedLayout,frameLayout;boolean fullscreen,playingDirect,directOriginalFailed;int oldOrientation,oldSystemUi;boolean oldWindowFullscreen;final LinkedHashMap<View,Integer> fullscreenHidden=new LinkedHashMap<>();Button returnFrame;MediaController media;LinearLayout playbackLabels;TextView playbackLeft,playbackRight;boolean videoVisible;int videoMode=1;SeekBar timeline,bright,contrast,gamma,sharp,noise;TextView position,state,percent,zoomLabel,region,progressLabel,effective,fpsLabel,timingLabel,comparisonInfo;
