@@ -12,7 +12,7 @@ final class FfEngine {
     interface Progress { void update(double fraction,String label); }
     final File ffmpeg,ffprobe; volatile Process running; volatile boolean cancelled;
     static final int RECORD=31; // pts float64, dts float64, byte pos int64, key boolean, pict char, last key int32
-    static final class Meta { JSONObject json; double duration=Double.NaN,fps=Double.NaN,start=Double.NaN; int width,height; boolean audio; String codec="",container="",force=""; }
+    static final class Meta { JSONObject json; double duration=Double.NaN,fps=Double.NaN,start=Double.NaN; int width,height; boolean audio,interlaced; String codec="",container="",force=""; }
     static final class At { final int index,keyIndex; final double pts,dts; final long pos; final boolean key; final char type;
         At(int i,double p,double d,long a,boolean k,char t,int ki){index=i;pts=p;dts=d;pos=a;key=k;type=t;keyIndex=ki;} }
     FfEngine(Context c){File d=new File(c.getApplicationInfo().nativeLibraryDir);ffmpeg=new File(d,"libffmpeg.so");ffprobe=new File(d,"libffprobe.so");}
@@ -42,7 +42,7 @@ final class FfEngine {
             StringBuilder b=new StringBuilder();ArrayList<String>a=new ArrayList<>(Arrays.asList("-v","warning","-show_format","-show_streams","-show_chapters","-show_programs","-of","json"));a.addAll(input(file,f));
             run(ffprobe,a,diagnostic,l->{if(b.length()<24_000_000)b.append(l).append('\n');else throw new IOException("Metadata sınırı aşıldı.");},true);
             JSONObject j=new JSONObject(b.toString());Meta m=new Meta();m.json=j;m.force=f;JSONObject fmt=j.optJSONObject("format");if(fmt!=null){m.container=fmt.optString("format_name");m.duration=num(fmt,"duration");m.start=num(fmt,"start_time");}
-            JSONArray streams=j.optJSONArray("streams");if(streams!=null)for(int i=0;i<streams.length();i++){JSONObject s=streams.getJSONObject(i);String kind=s.optString("codec_type");if(kind.equals("audio"))m.audio=true;if(kind.equals("video")&&m.width==0){m.width=s.optInt("width");m.height=s.optInt("height");m.codec=s.optString("codec_name");m.fps=ratio(s.optString("avg_frame_rate"));if(!Double.isFinite(m.fps)||m.fps<=0)m.fps=ratio(s.optString("r_frame_rate"));if(!Double.isFinite(m.duration))m.duration=num(s,"duration");if(!Double.isFinite(m.start))m.start=num(s,"start_time");}}
+            JSONArray streams=j.optJSONArray("streams");if(streams!=null)for(int i=0;i<streams.length();i++){JSONObject s=streams.getJSONObject(i);String kind=s.optString("codec_type");if(kind.equals("audio"))m.audio=true;if(kind.equals("video")&&m.width==0){m.width=s.optInt("width");m.height=s.optInt("height");m.codec=s.optString("codec_name");m.interlaced=Arrays.asList("tt","bb","tb","bt").contains(s.optString("field_order"));m.fps=ratio(s.optString("avg_frame_rate"));if(!Double.isFinite(m.fps)||m.fps<=0)m.fps=ratio(s.optString("r_frame_rate"));if(!Double.isFinite(m.duration))m.duration=num(s,"duration");if(!Double.isFinite(m.start))m.start=num(s,"start_time");}}
             if(m.width<=0||m.height<=0)throw new IOException("Video akışı saptanamadı.");
             EvidenceCase.write(metadata,j.toString(2));return m;
         }catch(Exception e){check();start=e;if(force.isEmpty())break;}}
@@ -70,15 +70,22 @@ final class FfEngine {
         a.addAll(Arrays.asList("-map","0:v:0","-an","-vf",vf,"-frames:v","1","-fps_mode","passthrough","-c:v","png","-pix_fmt","rgb24","-threads","1","-f","image2","-update","1",out.getAbsolutePath()));run(ffmpeg,a,diag,null,false);
         if(!out.isFile()||out.length()==0)throw new IOException("Kare çözülemedi.");
     }
+    void preview(File png,String graph,File output,File diag)throws Exception {
+        if(output.exists()&&!output.delete())throw new IOException("Önizleme dosyası yenilenemedi.");
+        ArrayList<String> a=ffInput(png,"image2");
+        a.addAll(Arrays.asList("-map","0:v:0","-an","-vf",graph,"-frames:v","1","-c:v","png","-pix_fmt","rgb24","-threads","1","-f","image2","-update","1",output.getAbsolutePath()));
+        run(ffmpeg,a,diag,null,false);
+        if(!output.isFile()||output.length()==0)throw new IOException("Önizleme oluşturulamadı.");
+    }
     List<String> transcode(File source,Meta meta,Recipe recipe,boolean presentation,File idx,File out,File diag,Progress progress)throws Exception {
         ArrayList<String>a=ffInput(source,meta.force);int first=recipe.first,last=recipe.last;At start=frameAt(idx,first),end=frameAt(idx,last);
         double nominalFps=Double.isFinite(meta.fps)&&meta.fps>0?meta.fps:25;double endStep=1/nominalFps;
         double relStart=Double.isFinite(start.pts)&&Double.isFinite(meta.start)?Math.max(0,start.pts-meta.start):(Double.isFinite(start.pts)?Math.max(0,start.pts):first/nominalFps);
         double relEnd=Double.isFinite(end.pts)&&Double.isFinite(meta.start)?Math.max(relStart+endStep,end.pts-meta.start+endStep):(Double.isFinite(end.pts)?Math.max(relStart+endStep,end.pts+endStep):(last+1)/nominalFps);
         long totalFrames=(long)last-first+1;
-        String ptsFilter=Double.isFinite(start.pts)&&Double.isFinite(end.pts)?"setpts=PTS-STARTPTS":"setpts=N/("+Recipe.f(nominalFps)+"*TB)";String graph=recipe.graph(presentation,true)+",trim=start_frame="+first+":end_frame="+(last+1)+","+ptsFilter;
+        String ptsFilter=Double.isFinite(start.pts)&&Double.isFinite(end.pts)?"setpts=(PTS-STARTPTS)/"+Recipe.f(recipe.speed):"setpts=N/("+Recipe.f(nominalFps*recipe.speed)+"*TB)";String graph=recipe.graph(presentation,true)+",trim=start_frame="+first+":end_frame="+(last+1)+","+ptsFilter;
         a.addAll(Arrays.asList("-map","0:v:0","-vf",graph,"-fps_mode","passthrough","-c:v","libx264","-bf","0","-preset","veryfast","-crf","18","-pix_fmt","yuv420p","-threads","3"));
-        if(meta.audio){a.addAll(Arrays.asList("-map","0:a:0?","-af","atrim=start="+Recipe.f(relStart)+":end="+Recipe.f(relEnd)+",asetpts=PTS-"+Recipe.f(relStart)+"/TB","-c:a","aac","-b:a","160k"));}else a.add("-an");
+        if(meta.audio){a.addAll(Arrays.asList("-map","0:a:0?","-af","atrim=start="+Recipe.f(relStart)+":end="+Recipe.f(relEnd)+",asetpts=PTS-"+Recipe.f(relStart)+"/TB"+(recipe.speed<1?",atempo="+Recipe.f(recipe.speed):""),"-c:a","aac","-b:a","160k"));}else a.add("-an");
         a.addAll(Arrays.asList("-map_metadata","0","-map_chapters","-1","-use_editlist","0","-movflags","+faststart","-progress","pipe:1","-nostats","-f","mp4",out.getAbsolutePath()));
         run(ffmpeg,a,diag,l->{if(l.startsWith("frame=")){double v=numeric(l.substring(6).trim());if(Double.isFinite(v))progress.update(Math.min(.99,v/Math.max(1,totalFrames)),"MP4 kodlanıyor • "+Math.round(v)+"/"+totalFrames+" kare");}},false);
         if(out.length()==0)throw new IOException("MP4 oluşturulamadı.");return a;

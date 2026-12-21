@@ -7,15 +7,19 @@ import java.util.*;
 /** Non-destructive, immutable processing recipe; exact FFmpeg filter strings are exported. */
 final class Recipe {
     final int brightness,contrast,gamma,sharpness,noise,rotation; final boolean gray,normalize,deinterlace;
-    final RectF crop; final ArrayList<RectF> masks; final int first,last; final boolean hdLimit;
+    final RectF crop; final ArrayList<RectF> masks; final int first,last; final boolean hdLimit; final double speed; final int profiles;
     Recipe(int b,int c,int g,int s,int n,boolean gray,boolean norm,boolean deint,int rot,RectF area,List<RectF> masks,int first,int last,boolean hd){
-        brightness=b;contrast=c;gamma=g;sharpness=s;noise=n;this.gray=gray;normalize=norm;deinterlace=deint;rotation=rot;crop=area==null?null:new RectF(area);this.masks=new ArrayList<>();for(RectF r:masks)this.masks.add(new RectF(r));this.first=first;this.last=last;hdLimit=hd;
+        this(b,c,g,s,n,gray,norm,deint,rot,area,masks,first,last,hd,1.0,0);
+    }
+    Recipe(int b,int c,int g,int s,int n,boolean gray,boolean norm,boolean deint,int rot,RectF area,List<RectF> masks,int first,int last,boolean hd,double speed,int profiles){
+        brightness=b;contrast=c;gamma=g;sharpness=s;noise=n;this.gray=gray;normalize=norm;deinterlace=deint;rotation=rot;crop=area==null?null:new RectF(area);this.masks=new ArrayList<>();for(RectF r:masks)this.masks.add(new RectF(r));this.first=first;this.last=last;hdLimit=hd;this.speed=speed==0.5?0.5:1.0;this.profiles=profiles;
     }
     static String f(double v){return String.format(Locale.US,"%.6f",v);}
     static String rect(RectF r) {return "crop=w=max(2\\,trunc(iw*"+f(r.width())+"/2)*2):h=max(2\\,trunc(ih*"+f(r.height())+"/2)*2):x=trunc(iw*"+f(r.left)+"/2)*2:y=trunc(ih*"+f(r.top)+"/2)*2";}
-    String graph(boolean presentation,boolean clip){
+    String graph(boolean presentation,boolean clip){return graph(presentation,clip,true);}
+    String graph(boolean presentation,boolean clip,boolean includeDeinterlace){
         ArrayList<String> a=new ArrayList<>();
-        if(deinterlace)a.add("bwdif=mode=send_frame:parity=auto:deint=all");
+        if(deinterlace&&includeDeinterlace)a.add("bwdif=mode=send_frame:parity=auto:deint=all");
         if(brightness!=0||contrast!=0||gamma!=0)a.add("eq=brightness="+f(brightness/100.0)+":contrast="+f(Math.pow(2,contrast/100.0))+":gamma="+f(Math.pow(2,gamma/100.0)));
         if(normalize)a.add("normalize=smoothing=0:independence=0:strength=1");
         if(noise>0)a.add("hqdn3d="+f(noise/12.5)+":"+f(noise/18.75)+":0:0");
@@ -29,7 +33,7 @@ final class Recipe {
         return a.isEmpty()?"null":String.join(",",a);
     }
     JSONObject json() throws JSONException {
-        JSONObject j=new JSONObject().put("brightness",brightness).put("contrast",contrast).put("gamma",gamma).put("sharpness",sharpness).put("noise_reduction",noise).put("grayscale",gray).put("normalize",normalize).put("deinterlace",deinterlace).put("rotation_clockwise",rotation).put("start_frame_zero_based",first).put("end_frame_inclusive_zero_based",last).put("limit_1080p",hdLimit).put("generative_ai",false).put("preview_filtergraph",graph(false,false)).put("mp4_filtergraph_unmasked",graph(false,true)).put("mp4_filtergraph_presentation",graph(true,true));
+        JSONObject j=new JSONObject().put("brightness",brightness).put("contrast",contrast).put("gamma",gamma).put("sharpness",sharpness).put("noise_reduction",noise).put("grayscale",gray).put("normalize",normalize).put("deinterlace",deinterlace).put("rotation_clockwise",rotation).put("start_frame_zero_based",first).put("end_frame_inclusive_zero_based",last).put("limit_1080p",hdLimit).put("speed",speed).put("selected_profiles",profiles).put("generative_ai",false).put("preview_filtergraph",graph(false,false)).put("mp4_filtergraph_unmasked",graph(false,true)).put("mp4_filtergraph_presentation",graph(true,true));
         if(crop!=null)j.put("crop_normalized",rectJson(crop));
         JSONArray m=new JSONArray();for(RectF r:masks)m.put(rectJson(r));j.put("presentation_masks_normalized",m);return j;
     }

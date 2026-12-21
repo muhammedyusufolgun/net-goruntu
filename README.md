@@ -1,14 +1,15 @@
-# Net Görüntü – Video Çözümleyici 2.1.0
+# Net Görüntü – Video Çözümleyici 2.2.0
 
 Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır; internet izni yoktur.
 
 ## Kullanım
 
 1. **Dosya Seç** ile video kaydı açın. İnceleyen adı, sicil veya operatör kodu gerekmez. Orijinal kayıt değiştirilmez; salt-okunur geçici kopya üzerinde çalışılır.
-2. Kare inceleme alanında önceki/sonraki kare, ±10 kare, doğrudan kare numarası, yakın kareler arasında göreli keskinlik araması ve desteklenen telefon oynatıcısıyla video izleme kullanılabilir.
-3. **Alan seç**, **Maske seç**, 90° döndürme, yakınlaştırma ve orijinal/işlenmiş/karşılaştırma görünümleri kullanılabilir. Bölge seçimi döndürülmemiş tam karede yapılır. Maskeler yalnızca işlenmiş önizlemeye uygulanır.
-4. Parlaklık, kontrast, gama, keskinlik, gürültü azaltma, gri tonlama, normalize ve BWDIF ayarlarını değiştirin; **Önizlemeyi Uygula** ile sonucu inceleyin.
-5. İlerleme işlemler sırasında kare alanında görünür ve iptal edilebilir. Klip aralığı, MP4 dışa aktarma, rapor/delil paketi ve yerel kayıt silme düğmeleri bu sade sürümde bulunmaz.
+2. Kare inceleme görüntüsü üstte sabit kalır; alttaki kontroller bağımsız kaydırılır. Önceki/sonraki kare, ±10 kare, doğrudan kare numarası, yakın kareler arasında göreli keskinlik araması ve orijinal/işlenmiş/karşılaştırma seçenekleri kullanılabilir.
+3. **Otomatik**, **Netlik**, **Yavaşlat 0,5×**, **Plaka**, **Kişi**, **Araç**, gece, kontrast, gürültü, gri ton, normalize ve deinterlace profilleri birlikte seçilebilir. Otomatik profil seçili kaynak kare veya seçilmiş bölgedeki luminans dağılımı, kenar ve gürültü istatistikleriyle filtre katsayılarını hesaplar; metadata taramalı video gösteriyorsa deinterlace uygular. Netlik/plaka/kişi/araç profilleri görüntü istatistiklerine göre ayarlanır; nesne bulma, yüz tanıma, plaka okuma veya eksik piksel üretimi yapmaz.
+4. Parlaklık, kontrast, gama, keskinlik ve gürültü azaltma sürgüleri veya profiller değiştiğinde önizleme otomatik güncellenir. Görüntü işleme sırasında son ayar önceliklidir; ekran hızı çözünürlüğe ve cihazın işlem gücüne bağlıdır. Alan seçme, maske, 90° döndürme ve yakınlaştırma kullanılabilir. Bölge seçimi döndürülmemiş tam karede yapılır.
+5. Açık yeşil **Oynat** seçili ayarlardan MP4 hazırlar ve sabit görüntü alanında ilk kareden oynatır. **Kaydet** aynı işlenmiş videoyu H.264/AAC MP4 olarak Android belge seçicisine aktarır (telefon veya kullanıcı tarafından seçilen Drive gibi belge sağlayıcısı). Aynı işlem reçetesindeki dosya yeniden kullanılır. Yavaşlatma, tüm kareleri koruyarak zaman aralığını ve varsa sesi 0,5× hıza getirir.
+6. Dosya hazırlama ve MP4 kaydetme sırasında ilerleme görünür ve iptal edilebilir. Önizleme RGB PNG kaynak üzerinden işler; MP4 renk dönüşümü ve zamansal işleme nedeniyle küçük farklılık gösterebilir. Otomatik analiz, seçili kareden hesaplanan ayarları tüm video üzerinde sabit tutar. Adli paket, klip aralığı ve rapor alanları arayüzde bulunmaz.
 
 Yeni geçici inceleme kopyaları uygulama önbelleğinde tutulur. Başka bir video seçildiğinde veya etkinlik düzenli olarak kapatıldığında ilgili geçici kopya temizlenir; beklenmedik kapanma hâlinde önbellek kalabilir. Önceki sürümün kalıcı kayıtlarına ve kaynak videolara dokunulmaz.
 
@@ -33,7 +34,7 @@ Uzantı tek başına codec uyumluluğunu garanti etmez. Özel/şifreli NVR varya
 
 ## Kaynak bütünlüğü ve teknik sınırlar
 
-Orijinal URI yalnızca okunur. Geçici çalışma kopyasının SHA-256/SHA-512 değerleri ve kaynak metadata bilgileri yerel olarak hesaplanır; görüntü işlemleri türev karelerde yapılır. Geçici teknik işlem günlüğü inceleyen kimliği istemez, cihaz saatini kullanır ve nitelikli zaman damgası veya bağımsız adli doğrulama sağlamaz. Bu sürümde dışa aktarım ve delil paketi kullanıcı arayüzü kapatılmıştır.
+Orijinal URI yalnızca okunur. Geçici çalışma kopyasının SHA-256/SHA-512 değerleri ve kaynak metadata bilgileri yerel olarak hesaplanır; görüntü işlemleri türev karelerde yapılır. Geçici teknik işlem günlüğü inceleyen kimliği istemez, cihaz saatini kullanır ve nitelikli zaman damgası veya bağımsız adli doğrulama sağlamaz. MP4 çıktısı yeniden kodlanır ve kayıplıdır; kare sayısı yeniden çözülerek kontrol edilir. Çıktının SHA-256/SHA-512 değeri ve işlem reçetesi geçici kayıt içinde tutulur. Rapor/delil paketi kullanıcı arayüzü kapalıdır; nitelikli ve kalıcı delil zinciri paketinin yerine geçmez.
 
 ## Derleme
 
@@ -43,7 +44,7 @@ GitHub Actions `.github/workflows/build.yml`: Android SDK 35, NDK r27d (27.3.137
 - JDK17+ veya ECJ, Android SDK 35 ve build tools 35.0.0, Python Meson/Ninja, make, curl, pkg-config gereklidir.
 - APK varsayılan test sertifikasıyla imzalanır; yayın/güncelleme için kendi güvenli keystore'unuzu kullanın. Anahtar depoya eklenmemiştir. İsterseniz GitHub Actions Secrets: SIGNING_KEYSTORE_BASE64 (keystore'un base64 hali), SIGNING_ALIAS, SIGNING_PASSWORD. Farklı sertifikalı APK önceki sürümü güncelleyemez.
 - Native motor ayrı çalıştırılan komut satırı programıdır (GPL-2.0 ve üzeri etkin FFmpeg ve x264; dav1d BSD). Lisanslar `native/notices`, tam yapım reçetesi ve sabitlenmiş upstream kaynak adresleri `native/build-codecs.sh` içinde; Actions, ilgili kaynak arşivlerini ve yapım reçetesini ayrı artifact olarak sunar. Uygulamayı dağıtırken native motorun lisans ve ilgili kaynak sunma şartlarını gözetin.
-- Test kapsamı: ARM64/x86_64 native Android ELF derlemesi, APK paket/imza doğrulaması, host FFmpeg ile örnek dosyalarda kare sayısı, filtre, maskeleme, H.264/AAC klip ve kaynak hash koruması. Gerçek telefonda Android kurulum/SAF/Keystore/codec testi ve tüm özel CCTV dosyalarının uçtan uca testi ayrıca gereklidir.
+- Test kapsamı: ARM64/x86_64 native Android ELF derlemesi, APK paket/imza doğrulaması, host FFmpeg ile örnek dosyalarda kare sayısı, filtre, maskeleme, H.264/AAC klip, çoklu filtreli önizleme, 0,5× video/ses ve kaynak hash koruması. Gerçek telefonda Android kurulum/SAF/Keystore/codec testi ve tüm özel CCTV dosyalarının uçtan uca testi ayrıca gereklidir.
 
 ## Sonuçların sınırı
 
