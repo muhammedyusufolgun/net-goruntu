@@ -1,6 +1,10 @@
-# Net Görüntü – Video Çözümleyici 2.2.0
+# Net Görüntü – Video Çözümleyici 2.2.1
 
 Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır; internet izni yoktur.
+
+## 2.2.1 hata düzeltmesi
+
+MP4 doğrulama sonucu artık doğrudan doğrulanmış kare sayısını döndürür. Oynat ve Kaydet akışlarında yanlış JSON alt alanı araması kaldırılmıştır. Kare sayısı ve H.264 doğrulaması korunmuştur; ayrıntılı metadata yerel çalışma dosyasına yazılır.
 
 ## Kullanım
 

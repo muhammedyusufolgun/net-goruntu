@@ -227,8 +227,8 @@ public final class MainActivity extends Activity {
                 in.ec.verifyOriginal(engine,(f,l)->report(.08*f,l));
                 File output=new File(in.ec.dir,"filtered-video.mp4");if(output.exists())output.delete();preparedOwner=null;preparedFile=null;preparedKey="";
                 List<String> command=engine.transcode(in.ec.source,in.md,r,!in.masks.isEmpty(),in.ec.indexBin,output,in.ec.diagnostic,(f,l)->report(.08+.78*f,l));
-                JSONObject checked=engine.verifyOutput(output,in.total,new File(in.ec.dir,"output-metadata.json"),in.ec.diagnostic,(f,l)->report(.9,l));
-                in.ec.append("MP4_PREPARED",new JSONObject().put("recipe",r.json()).put("analysis_frame_zero_based",in.frame).put("ffmpeg_command",new JSONArray(command)).put("decoded_frames",checked.getJSONObject("netgoruntu_verification").optInt("decoded_video_frames")));
+                int decodedFrames=engine.verifyOutput(output,in.total,new File(in.ec.dir,"output-metadata.json"),in.ec.diagnostic,(f,l)->report(.9,l));
+                in.ec.append("MP4_PREPARED",new JSONObject().put("recipe",r.json()).put("analysis_frame_zero_based",in.frame).put("ffmpeg_command",new JSONArray(command)).put("decoded_frames",decodedFrames));
                 preparedOwner=in.ec;preparedFile=output;preparedKey=key;
             }
             File file=preparedFile;postUi(()->{finish("Filtreli MP4 hazır");if(forSave){requestPreview(false,true);pendingSave=file;Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("video/mp4");intent.putExtra(Intent.EXTRA_TITLE,"Net-Goruntu-Islenmis.mp4");startActivityForResult(intent,SAVE);}else showPlayback(file);});

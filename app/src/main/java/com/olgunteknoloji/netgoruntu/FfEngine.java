@@ -90,7 +90,8 @@ final class FfEngine {
         run(ffmpeg,a,diag,l->{if(l.startsWith("frame=")){double v=numeric(l.substring(6).trim());if(Double.isFinite(v))progress.update(Math.min(.99,v/Math.max(1,totalFrames)),"MP4 kodlanıyor • "+Math.round(v)+"/"+totalFrames+" kare");}},false);
         if(out.length()==0)throw new IOException("MP4 oluşturulamadı.");return a;
     }
-    JSONObject verifyOutput(File output,int requiredFrames,File json,File diag,Progress progress)throws Exception {
+    /** Verify decoded video frames and persist detailed metadata; returns the verified frame count. */
+    int verifyOutput(File output,int requiredFrames,File json,File diag,Progress progress)throws Exception {
         StringBuilder probe=new StringBuilder();ArrayList<String> args=new ArrayList<>(Arrays.asList("-v","warning","-count_frames","-show_streams","-show_format","-of","json",output.getAbsolutePath()));
         progress.update(-1,"MP4 yeniden çözülerek kare sayısı doğrulanıyor");
         run(ffprobe,args,diag,l->probe.append(l).append('\n'),false);
@@ -100,7 +101,7 @@ final class FfEngine {
         int actual=v.optInt("nb_read_frames",-1);if(actual!=requiredFrames)throw new IOException("MP4 kare doğrulaması başarısız: beklenen "+requiredFrames+", çözülen "+actual+". Çıktı aktarılmadı.");
         JSONObject summary=new JSONObject().put("expected_video_frames",requiredFrames).put("decoded_video_frames",actual).put("video_codec",v.optString("codec_name")).put("audio_codec",a==null?"none":a.optString("codec_name")).put("sync_limit","Only stream timestamp alignment has been checked; real-world audio/video content must be reviewed.");
         if(a!=null){double vs=num(v,"start_time"),as=num(a,"start_time"),vd=num(v,"duration"),ad=num(a,"duration");if(Double.isFinite(vs)&&Double.isFinite(as))summary.put("audio_minus_video_start_seconds",as-vs);if(Double.isFinite(vd)&&Double.isFinite(ad))summary.put("audio_minus_video_duration_seconds",ad-vd);if(Double.isFinite(vs)&&Double.isFinite(as)&&Math.abs(vs-as)>.1||Double.isFinite(vd)&&Double.isFinite(ad)&&Math.abs(vd-ad)>.1)summary.put("sync_timing_warning",true);else summary.put("sync_timing_warning",false);}
-        j.put("netgoruntu_verification",summary);EvidenceCase.write(json,j.toString(2));return summary;
+        j.put("netgoruntu_verification",summary);EvidenceCase.write(json,j.toString(2));return actual;
     }
 
 }
