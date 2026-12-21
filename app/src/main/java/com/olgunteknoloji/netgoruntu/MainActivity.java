@@ -470,14 +470,17 @@ public final class MainActivity extends Activity {
         if(!loaded||busy)return;final Input in=snapshot();start("Dikdörtgen yazı alanı aranıyor…");
         work.execute(()->{try{
             ensureRaw(in,engine);Bitmap raw=rawBitmap;
-            int w=raw.getWidth(),h=raw.getHeight();float scale=Math.min(1f,850f/Math.max(w,h));
-            int sw=Math.max(1,Math.round(w*scale)),sh=Math.max(1,Math.round(h*scale));
-            Bitmap small=scale==1?raw:Bitmap.createScaledBitmap(raw,sw,sh,true);
-            SourceAnalysis.Candidate c=SourceAnalysis.propose(luma(small),sw,sh);
-            if(small!=raw)small.recycle();
-            if(c==null){postUi(()->{finish("Plaka adayı bulunamadı");Toast.makeText(this,"Alan seç ile plakayı elle işaretleyebilirsiniz.",Toast.LENGTH_LONG).show();requestPreview(false,false);});return;}
-            int l=Math.max(0,(int)Math.floor((c.l-2)*w/(double)sw)),t=Math.max(0,(int)Math.floor((c.t-2)*h/(double)sh));
-            int r=Math.min(w,(int)Math.ceil((c.r+2)*w/(double)sw)),b=Math.min(h,(int)Math.ceil((c.b+2)*h/(double)sh));
+            int w=raw.getWidth(),h=raw.getHeight(),ox=0,oy=0,aw=w,ah=h;
+            if(in.crop!=null){ox=Math.max(0,Math.min(w-1,Math.round(in.crop.left*w)));oy=Math.max(0,Math.min(h-1,Math.round(in.crop.top*h)));
+                aw=Math.max(1,Math.min(w-ox,Math.round(in.crop.width()*w)));ah=Math.max(1,Math.min(h-oy,Math.round(in.crop.height()*h)));}
+            Bitmap area=in.crop==null?raw:Bitmap.createBitmap(raw,ox,oy,aw,ah);
+            float scale=Math.min(1f,850f/Math.max(aw,ah));int sw=Math.max(1,Math.round(aw*scale)),sh=Math.max(1,Math.round(ah*scale));
+            Bitmap small=scale==1?area:Bitmap.createScaledBitmap(area,sw,sh,true);
+            SourceAnalysis.Candidate c=SourceAnalysis.propose(luma(small),sw,sh,in.crop==null);
+            if(small!=area)small.recycle();if(area!=raw)area.recycle();
+            if(c==null){postUi(()->{finish("Plaka adayı bulunamadı");Toast.makeText(this,"Mevcut alanı kaldırarak tekrar arayın veya plakayı elle işaretleyin.",Toast.LENGTH_LONG).show();requestPreview(false,false);});return;}
+            int l=Math.max(0,ox+(int)Math.floor((c.l-2)*aw/(double)sw)),t=Math.max(0,oy+(int)Math.floor((c.t-2)*ah/(double)sh));
+            int r=Math.min(w,ox+(int)Math.ceil((c.r+2)*aw/(double)sw)),b=Math.min(h,oy+(int)Math.ceil((c.b+2)*ah/(double)sh));
             RectF candidate=new RectF(l/(float)w,t/(float)h,r/(float)w,b/(float)h);
             Bitmap thumbnail=Bitmap.createBitmap(raw,l,t,r-l,b-t);
             postUi(()->{

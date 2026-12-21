@@ -29,7 +29,8 @@ final class SourceAnalysis {
     static double avg(long[] s,int stride,int l,int t,int r,int b){return sum(s,stride,l,t,r,b)/(double)Math.max(1,(r-l)*(b-t));}
     /** Bright rectangular text region heuristic. Uses source only, not OCR.
      * Search is intentionally bounded and may miss a plate or propose an unrelated sign. */
-    static Candidate propose(byte[] a,int w,int h){
+    static Candidate propose(byte[] a,int w,int h){return propose(a,w,h,true);}
+    static Candidate propose(byte[] a,int w,int h,boolean penalizeOverlay){
         if(w<24||h<12||w*h>900_000)return null;
         int z=w+1;long[] y=new long[z*(h+1)],e=new long[y.length],v=new long[y.length],q=new long[y.length];
         for(int j=0;j<h;j++){long sy=0,se=0,sv=0,sq=0;for(int i=0;i<w;i++){
@@ -45,14 +46,14 @@ final class SourceAnalysis {
                 for(int top=pad;top+hh+pad<=h;top+=step)for(int left=pad;left+ww+pad<=w;left+=step){
                     int right=left+ww,bottom=top+hh,area=ww*hh;
                     double mean=avg(y,z,left,top,right,bottom);
-                    if(mean<100)continue;
+                    if(mean<112)continue;
                     double outer=(sum(y,z,left-pad,top-pad,right+pad,bottom+pad)-sum(y,z,left,top,right,bottom))/(double)((ww+2*pad)*(hh+2*pad)-area);
                     double outside=mean-outer;
                     if(outside<9)continue;
                     int margin=Math.max(1,hh/6);
                     double gx=avg(e,z,left+margin,top+margin,right-margin,bottom-margin),gy=avg(v,z,left+margin,top+margin,right-margin,bottom-margin);
                     double variance=avg(q,z,left,top,right,bottom)-mean*mean;
-                    if(gx<6||variance<100||gx<gy*.72)continue;
+                    if(gx<3||variance<100||(gx<gy*.60&&outside<35))continue;
                     // Reject strong uniform bars and reward text-like interior over surrounding texture.
                     double uniform=Math.sqrt(variance);
                     double[] sides={
@@ -64,9 +65,13 @@ final class SourceAnalysis {
                     int borders=0;double boundary=0,minSide=100;
                     for(double side:sides){if(side>7)borders++;boundary+=Math.max(-30,Math.min(60,side));minSide=Math.min(minSide,side);}
                     if(borders<3)continue;
-                    double score=(Math.min(55,outside)*.65+Math.min(30,gx)*1.1+Math.min(45,uniform)*.32)
-                            *Math.min(1.15,gx/(gy+3)+.24)+boundary*.24+Math.max(-20,Math.min(55,minSide))*.38+Math.log1p(area)*.8;
+                    double score=(Math.min(100,outside)*.9+Math.min(30,gx)*.55+Math.min(45,uniform)*.32)
+                            *Math.max(.72,Math.min(1.05,gx/(gy+3)+.24))+boundary*.24+Math.max(-20,Math.min(55,minSide))*.38+Math.log1p(area)*.8;
                     if(score<21)continue;
+                    // Camera overlay text tends to be near an image edge. Penalize,
+                    // never erase it from the evidence. User-selected search area bypasses this cue.
+                    double edgeDistance=Math.min(Math.min(left,w-right)/(double)w,Math.min(top,h-bottom)/(double)h);
+                    if(penalizeOverlay&&edgeDistance<.07)score*=.30+edgeDistance/.07*.70;
                     if(best==null||score>best.score)best=new Candidate(left,top,right,bottom,score);
                 }
             }
