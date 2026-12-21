@@ -1,0 +1,24 @@
+package com.olgunteknoloji.netgoruntu;
+
+import android.content.Context;
+import android.graphics.*;
+import android.view.*;
+
+final class CompareView extends View {
+    interface Listener { void region(RectF region); void zoomChanged(float zoom); }
+    Bitmap original, enhanced; int mode=1; float zoom=1,panX=0,panY=0; boolean selecting=false; float startX,startY,lastX,lastY; RectF drag; Listener listener;
+    final Paint image=new Paint(Paint.FILTER_BITMAP_FLAG), overlay=new Paint(Paint.ANTI_ALIAS_FLAG); final ScaleGestureDetector scale;
+    CompareView(Context c){super(c);setBackgroundColor(Color.rgb(14,29,48));scale=new ScaleGestureDetector(c,new ScaleGestureDetector.SimpleOnScaleGestureListener(){public boolean onScale(ScaleGestureDetector d){if(!selecting){setZoom(zoom*d.getScaleFactor());return true;}return false;}});setContentDescription("Video karesi. İki parmakla yakınlaştırma, sürükleyerek kaydırma.");}
+    void setImages(Bitmap a,Bitmap b,boolean reset){original=a;enhanced=b;if(reset)resetZoom();invalidate();}
+    void setMode(int m){mode=m;invalidate();}
+    void setZoom(float z){zoom=Math.max(1,Math.min(10,z));if(zoom==1){panX=0;panY=0;}clampPan();if(listener!=null)listener.zoomChanged(zoom);invalidate();}
+    void resetZoom(){zoom=1;panX=panY=0;if(listener!=null)listener.zoomChanged(zoom);invalidate();}
+    RectF imageRect(){if(original==null)return new RectF();float fit=Math.min(getWidth()/(float)original.getWidth(),getHeight()/(float)original.getHeight());float w=original.getWidth()*fit*zoom,h=original.getHeight()*fit*zoom;return new RectF((getWidth()-w)/2+panX,(getHeight()-h)/2+panY,(getWidth()+w)/2+panX,(getHeight()+h)/2+panY);}
+    void clampPan(){if(original==null)return;RectF r=imageRect();float maxX=Math.max(0,(r.width()-getWidth())/2),maxY=Math.max(0,(r.height()-getHeight())/2);panX=Math.max(-maxX,Math.min(maxX,panX));panY=Math.max(-maxY,Math.min(maxY,panY));}
+    void tag(Canvas c,String text,float x){overlay.setTextSize(12*getResources().getDisplayMetrics().scaledDensity);overlay.setColor(0xbb10233a);float den=getResources().getDisplayMetrics().density;float w=overlay.measureText(text)+16*den;float height=overlay.getTextSize()+12*den;c.drawRoundRect(new RectF(x,6*den,x+w,6*den+height),6*den,6*den,overlay);overlay.setColor(Color.WHITE);c.drawText(text,x+8*den,6*den+height-6*den,overlay);}
+    @Override protected void onDraw(Canvas c){super.onDraw(c);if(original==null){overlay.setColor(0xffa9c5e0);overlay.setTextAlign(Paint.Align.CENTER);overlay.setTextSize(15*getResources().getDisplayMetrics().scaledDensity);c.drawText("İncelemek için video açın",getWidth()/2f,getHeight()/2f,overlay);overlay.setTextAlign(Paint.Align.LEFT);return;}RectF r=imageRect();Bitmap b=enhanced==null?original:enhanced;
+        if(mode==2){c.drawBitmap(original,null,r,image);c.save();c.clipRect(getWidth()/2f,0,getWidth(),getHeight());c.drawBitmap(b,null,r,image);c.restore();overlay.setColor(0xff38bdf8);overlay.setStrokeWidth(3);c.drawLine(getWidth()/2f,0,getWidth()/2f,getHeight(),overlay);tag(c,"ORİJİNAL",10);tag(c,"İŞLENMİŞ",getWidth()/2f+10);}else{c.drawBitmap(mode==0?original:b,null,r,image);tag(c,mode==0?"ORİJİNAL":"İŞLENMİŞ",10);}
+        if(drag!=null){overlay.setColor(0x3338bdf8);overlay.setStyle(Paint.Style.FILL);c.drawRect(drag,overlay);overlay.setColor(0xff38bdf8);overlay.setStyle(Paint.Style.STROKE);overlay.setStrokeWidth(3);c.drawRect(drag,overlay);overlay.setStyle(Paint.Style.FILL);}
+    }
+    @Override public boolean onTouchEvent(android.view.MotionEvent e){if(original==null)return false;getParent().requestDisallowInterceptTouchEvent(true);if(!selecting)scale.onTouchEvent(e);float x=e.getX(),y=e.getY();switch(e.getActionMasked()){case MotionEvent.ACTION_DOWN:startX=lastX=x;startY=lastY=y;if(selecting)drag=new RectF(x,y,x,y);return true;case MotionEvent.ACTION_MOVE:if(selecting){drag=new RectF(Math.min(startX,x),Math.min(startY,y),Math.max(startX,x),Math.max(startY,y));invalidate();}else if(!scale.isInProgress()&&e.getPointerCount()==1){panX+=x-lastX;panY+=y-lastY;clampPan();invalidate();}lastX=x;lastY=y;return true;case MotionEvent.ACTION_UP:case MotionEvent.ACTION_CANCEL:if(selecting&&drag!=null&&e.getActionMasked()==MotionEvent.ACTION_UP){RectF r=imageRect();RectF d=new RectF(drag);if(d.intersect(r)&&d.width()>12&&d.height()>12&&listener!=null){listener.region(new RectF((d.left-r.left)/r.width(),(d.top-r.top)/r.height(),(d.right-r.left)/r.width(),(d.bottom-r.top)/r.height()));}}drag=null;selecting=false;invalidate();getParent().requestDisallowInterceptTouchEvent(false);performClick();return true;default:return true;}} @Override public boolean performClick(){super.performClick();return true;}
+}

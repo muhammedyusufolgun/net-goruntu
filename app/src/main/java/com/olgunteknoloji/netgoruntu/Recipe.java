@@ -1,0 +1,37 @@
+package com.olgunteknoloji.netgoruntu;
+
+import android.graphics.RectF;
+import org.json.*;
+import java.util.*;
+
+/** Non-destructive, immutable processing recipe; exact FFmpeg filter strings are exported. */
+final class Recipe {
+    final int brightness,contrast,gamma,sharpness,noise,rotation; final boolean gray,normalize,deinterlace;
+    final RectF crop; final ArrayList<RectF> masks; final int first,last; final boolean hdLimit;
+    Recipe(int b,int c,int g,int s,int n,boolean gray,boolean norm,boolean deint,int rot,RectF area,List<RectF> masks,int first,int last,boolean hd){
+        brightness=b;contrast=c;gamma=g;sharpness=s;noise=n;this.gray=gray;normalize=norm;deinterlace=deint;rotation=rot;crop=area==null?null:new RectF(area);this.masks=new ArrayList<>();for(RectF r:masks)this.masks.add(new RectF(r));this.first=first;this.last=last;hdLimit=hd;
+    }
+    static String f(double v){return String.format(Locale.US,"%.6f",v);}
+    static String rect(RectF r) {return "crop=w=max(2\\,trunc(iw*"+f(r.width())+"/2)*2):h=max(2\\,trunc(ih*"+f(r.height())+"/2)*2):x=trunc(iw*"+f(r.left)+"/2)*2:y=trunc(ih*"+f(r.top)+"/2)*2";}
+    String graph(boolean presentation,boolean clip){
+        ArrayList<String> a=new ArrayList<>();
+        if(deinterlace)a.add("bwdif=mode=send_frame:parity=auto:deint=all");
+        if(brightness!=0||contrast!=0||gamma!=0)a.add("eq=brightness="+f(brightness/100.0)+":contrast="+f(Math.pow(2,contrast/100.0))+":gamma="+f(Math.pow(2,gamma/100.0)));
+        if(normalize)a.add("normalize=smoothing=0:independence=0:strength=1");
+        if(noise>0)a.add("hqdn3d="+f(noise/12.5)+":"+f(noise/18.75)+":0:0");
+        if(sharpness>0)a.add("unsharp=5:5:"+f(sharpness/50.0)+":5:5:0");
+        if(gray)a.add("format=gray");
+        if(presentation)for(RectF r:masks)a.add("drawbox=x=iw*"+f(r.left)+":y=ih*"+f(r.top)+":w=max(1\\,iw*"+f(r.width())+"):h=max(1\\,ih*"+f(r.height())+"):color=black:t=fill");
+        if(crop!=null)a.add(rect(crop));
+        if(rotation==90)a.add("transpose=clock");else if(rotation==180){a.add("hflip");a.add("vflip");}else if(rotation==270)a.add("transpose=cclock");
+        if(clip&&hdLimit)a.add("scale=w=min(1920\\,iw):h=min(1080\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2");
+        if(clip)a.add("pad=ceil(iw/2)*2:ceil(ih/2)*2");
+        return a.isEmpty()?"null":String.join(",",a);
+    }
+    JSONObject json() throws JSONException {
+        JSONObject j=new JSONObject().put("brightness",brightness).put("contrast",contrast).put("gamma",gamma).put("sharpness",sharpness).put("noise_reduction",noise).put("grayscale",gray).put("normalize",normalize).put("deinterlace",deinterlace).put("rotation_clockwise",rotation).put("start_frame_zero_based",first).put("end_frame_inclusive_zero_based",last).put("limit_1080p",hdLimit).put("generative_ai",false).put("preview_filtergraph",graph(false,false)).put("mp4_filtergraph_unmasked",graph(false,true)).put("mp4_filtergraph_presentation",graph(true,true));
+        if(crop!=null)j.put("crop_normalized",rectJson(crop));
+        JSONArray m=new JSONArray();for(RectF r:masks)m.put(rectJson(r));j.put("presentation_masks_normalized",m);return j;
+    }
+    static JSONObject rectJson(RectF r)throws JSONException{return new JSONObject().put("left",r.left).put("top",r.top).put("right",r.right).put("bottom",r.bottom);}
+}
