@@ -12,7 +12,7 @@ public final class UpgradeTest {
             System.out.println(args[0].equals("compare")?r.comparisonGraph(false,"null"):r.graph(false,true));
             return;
         }
-        require(TemporalFusion.window(TemporalFusion.FLAG)==5&&TemporalFusion.window(TemporalFusion.cycle(0))==9&&TemporalFusion.window(TemporalFusion.cycle(TemporalFusion.WINDOW9))==15&&TemporalFusion.window(TemporalFusion.cycle(TemporalFusion.WINDOW15))==5,"window cycle");
+        require(TemporalFusion.window(TemporalFusion.FLAG)==5&&TemporalFusion.window(TemporalFusion.cycle(0))==9&&TemporalFusion.window(TemporalFusion.cycle(TemporalFusion.WINDOW9))==15&&(TemporalFusion.cycle(TemporalFusion.WINDOW15)&TemporalFusion.ADAPTIVE)!=0&&TemporalFusion.window(TemporalFusion.cycle(TemporalFusion.ADAPTIVE))==5,"window cycle");
         for(int d:new int[]{DetailMode.DIAG_DOWN,DetailMode.DIAG_UP}){
             int[] k=DetailMode.quantized(d|DetailMode.BLUR5,90,0);int s=0;
             for(int i=0;i<k.length;i++){s+=k[i];if(d==DetailMode.DIAG_DOWN?i/7!=i%7:i/7+i%7!=6)require(k[i]==0,"off-diagonal weight");}

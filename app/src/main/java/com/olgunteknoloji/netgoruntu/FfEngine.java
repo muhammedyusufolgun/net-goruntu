@@ -152,7 +152,8 @@ final class FfEngine {
         return new TemporalFusion.Area(x,y,Math.min(w,x+Math.max(2,Recipe.evenFloor(r.crop.width(),w))),Math.min(h,y+Math.max(2,Recipe.evenFloor(r.crop.height(),h))));
     }
     TemporalFusion.Result reconstruct(List<byte[]> window,int center,int w,int h,TemporalFusion.Area roi,Recipe r)throws Exception{
-        TemporalFusion.Result fused=TemporalFusion.fuse(window,center,w,h,roi,this::check);
+        if(!r.temporalRequested())return new TemporalFusion.Result(window.get(center),new int[window.size()],0,0);
+        TemporalFusion.Result fused=TemporalFusion.fuse(window,center,w,h,roi,(r.profiles&TemporalFusion.ADAPTIVE)!=0,this::check);
         return r.superEnabled()?SuperResolution.restore(window,center,w,h,roi,fused,r.sharpness,r.noise,r.profiles,this::check):fused;
     }
     String temporalFrame(File source,Meta meta,Recipe r,int frame,int total,int w,int h,File raw,File diag)throws Exception{
@@ -174,9 +175,45 @@ final class FfEngine {
                 "-filter_threads","1","-map","0:v:0","-an","-vf",graph,"-frames:v","1","-c:v","png","-pix_fmt","rgb24","-threads","1","-f","image2","-update","1",output.getAbsolutePath()));
         run(ffmpeg,a,diag,null,false);if(!output.isFile()||output.length()==0)throw new IOException("Çok kare önizleme oluşturulamadı.");
     }
+    int lastTrackValid;
+    /** Build deterministic bidirectional coordinates at native resolution.
+     * Pre-anchor luma is kept temporarily on disk, not the heap. Never silently
+     * use a smaller tracking image or seek to approximately indexed frames. */
+    TargetTrack.Point[] trackPlan(File source,Meta meta,Recipe r,int w,int h,int total,File diag,Progress progress)throws Exception{
+        int anchor=r.trackAnchor;long prefix=(long)w*h*anchor;
+        if(anchor<0||anchor>=total||total>2_000_000)throw new IOException("Takip kare aralığı geçersiz veya cihaz sınırını aşıyor.");
+        if(prefix>512L*1024*1024||prefix>diag.getParentFile().getUsableSpace()/2)
+            throw new IOException("Geri takip için geçici alan yetersiz. Daha erken bir karede hedef seçin.");
+        TargetTrack.Point[] plan=new TargetTrack.Point[total];
+        TemporalFusion.Area roi=temporalArea(r,w,h);
+        File tmp=File.createTempFile("tracking-luma-",".tmp",diag.getParentFile());
+        try(RandomAccessFile disk=new RandomAccessFile(tmp,"rw")){
+            final TargetTrack[] forward={null};final byte[][] initial={null};
+            scanRaw(source,meta,0,total-1,w,h,(i,raw)->{
+                if(i<anchor)disk.write(raw,0,w*h);
+                else if(i==anchor){initial[0]=Arrays.copyOf(raw,w*h);forward[0]=new TargetTrack(initial[0],w,h,roi);plan[i]=forward[0].point();}
+                else plan[i]=forward[0].advance(raw);
+                return true;
+            },diag,(f,l)->progress.update(.75*f,"Hedef takip planı • ileri tarama"));
+            TargetTrack back=new TargetTrack(initial[0],w,h,roi);byte[] luma=new byte[w*h];
+            for(int i=anchor-1;i>=0;i--){
+                check();disk.seek((long)i*w*h);disk.readFully(luma);plan[i]=back.advance(luma);
+                progress.update(.75+.25*(anchor-i)/(double)Math.max(1,anchor),"Hedef takip planı • geri tarama");
+            }
+            lastTrackValid=0;for(TargetTrack.Point p:plan)if(p.valid)lastTrackValid++;
+            return plan;
+        }finally{tmp.delete();}
+    }
     List<String> temporalTranscode(File source,Meta meta,Recipe r,boolean presentation,boolean comparison,int w,int h,File idx,File out,File diag,File audit,Progress progress)throws Exception{
         if(r.first!=0)throw new IOException("Çok kare: başlangıç karesi sıfır olmalıdır.");
         check();int total=r.last+1,size=TemporalFusion.size(w,h);
+        if(r.trackingEnabled()&&presentation&&!r.masks.isEmpty())throw new IOException("Hedef takibi ile sunum maskesi birlikte uygulanamaz. Maskeyi kapatın veya takibi kaldırın.");
+        lastTrackValid=0;
+        TargetTrack.Point[] track=r.trackingEnabled()?trackPlan(source,meta,r,w,h,total,diag,(f,l)->progress.update(.25*f,l)):null;
+        Recipe stream=track==null?r:r.forTrackedStream();
+        TemporalFusion.Area initialRoi=temporalArea(r,w,h);
+        int cropW=track==null?w:(initialRoi.r-initialRoi.l)&~1,cropH=track==null?h:(initialRoi.b-initialRoi.t)&~1;
+        int scale=r.sampleScale();
         if((long)size*(r.temporalWindow()+3+(r.superEnabled()?12:0))>Runtime.getRuntime().maxMemory()*0.65)throw new IOException("Çok kare için cihaz belleği yetersiz. Tek kare filtreleri kullanılabilir.");
         At first=frameAt(idx,0),last=frameAt(idx,total-1);
         double fps=Double.isFinite(meta.fps)&&meta.fps>0?meta.fps:25,step=1/fps;
@@ -187,8 +224,8 @@ final class FfEngine {
         ArrayList<String> a=new ArrayList<>(Arrays.asList("-hide_banner","-nostdin","-v","warning","-y","-probesize","65536","-analyzeduration","0","-f","matroska","-i","pipe:0",
                 "-probesize","67108864","-analyzeduration","67108864","-threads","3","-fflags","+genpts"));
         if(!meta.force.isEmpty())a.addAll(Arrays.asList("-f",meta.force));a.addAll(Arrays.asList("-i",source.getAbsolutePath()));
-        if(comparison)a.addAll(Arrays.asList("-filter_complex_threads","1","-filter_complex",r.temporalComparisonGraph(presentation,timing),"-map","[comparison]"));
-        else a.addAll(Arrays.asList("-filter_threads","1","-map","0:v:0","-vf",r.graph(presentation,true,false)+","+timing));
+        if(comparison)a.addAll(Arrays.asList("-filter_complex_threads","1","-filter_complex",stream.temporalComparisonGraph(presentation,timing),"-map","[comparison]"));
+        else a.addAll(Arrays.asList("-filter_threads","1","-map","0:v:0","-vf",stream.graph(presentation,true,false)+","+timing));
         a.addAll(PlaybackTiming.videoArgs(r.frameRate,r.speed,fps,known));
         // The raw intermediate retains indexed source PTS rounded to 100 us. Do not
         // let the default H.264 encoder timebase round variable-frame-rate input again.
@@ -207,8 +244,8 @@ final class FfEngine {
             encoder=launch(a);auxiliary=encoder;ee=drain(encoder.getErrorStream(),diag,true);eo=drain(encoder.getInputStream(),diag,false);
             try(InputStream input=new BufferedInputStream(decoder.getInputStream(),65536);InputStream refInput=refDecoder==null?null:new BufferedInputStream(refDecoder.getInputStream(),65536);OutputStream output=new BufferedOutputStream(encoder.getOutputStream(),65536);
                 BufferedWriter log=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(audit),StandardCharsets.UTF_8))){
-                log.write("frame\tpts_100us\tpts_fallback\twindow_first\twindow_last\taccepted_tiles_by_window_frame\tchanged_luma\tsr_tiles\tsr_phase_x_tiles\tsr_phase_y_tiles\n");
-                TemporalMatroska mux=new TemporalMatroska(output,w*r.sampleScale(),h*r.sampleScale(),comparison?2:1,fps);
+                log.write("frame\tpts_100us\tpts_fallback\twindow_first\twindow_last\taccepted_fusion_and_sr_tiles_by_window_frame\tchanged_luma\tsr_tiles\tsr_phase_x_tiles\tsr_phase_y_tiles\ttrack_status\ttrack_x\ttrack_y\ttrack_width\ttrack_height\n");
+                TemporalMatroska mux=new TemporalMatroska(output,cropW*scale,cropH*scale,comparison?2:1,fps);
                 List<byte[]> window=new ArrayList<>();ArrayDeque<byte[]> pool=new ArrayDeque<>();int base=0,next=0;long prior=-1;
                 TemporalFusion.Area roi=temporalArea(r,w,h);byte[] rawReference=refInput==null?null:new byte[size];
                 for(int i=0;i<total;i++){
@@ -216,16 +253,25 @@ final class FfEngine {
                     while(base<lo){pool.add(window.remove(0));base++;}
                     while(next<=hi){byte[] f=pool.poll();if(f==null)f=new byte[size];readRaw(input,f);window.add(f);next++;}
                     int center=i-base;
-                    TemporalFusion.Result result=reconstruct(window,center,w,h,roi,r);
+                    TargetTrack.Point point=track==null?null:track[i];
+                    if(point!=null)roi=new TemporalFusion.Area(point.x,point.y,point.x+cropW,point.y+cropH);
+                    TemporalFusion.Result result=point!=null&&!point.valid?
+                        new TemporalFusion.Result(scale==2?SuperResolution.upscale(window.get(center),w,h):window.get(center),new int[window.size()],0,0):
+                        reconstruct(window,center,w,h,roi,r);
                     At at=frameAt(idx,i);boolean fallback=!known||!Double.isFinite(at.pts);
                     long tick=fallback?(prior<0?0:prior+Math.max(1,Math.round(step*TemporalMatroska.TICKS_PER_SECOND))):Math.round((at.pts-first.pts)*TemporalMatroska.TICKS_PER_SECOND);
                     if(tick<=prior||tick<0){tick=prior+Math.max(1,Math.round(step*TemporalMatroska.TICKS_PER_SECOND));fallback=true;}
                     if(refInput!=null)readRaw(refInput,rawReference);
                     byte[] original=rawReference==null?window.get(center):rawReference;
                     if(comparison&&r.superEnabled())original=SuperResolution.upscale(original,w,h);
-                    mux.frame(tick,comparison?new byte[][]{original,result.pixels}:new byte[][]{result.pixels});prior=tick;
-                    log.write(i+"\t"+tick+"\t"+fallback+"\t"+lo+"\t"+hi+"\t"+Arrays.toString(result.accepted)+"\t"+result.changed+"\t"+result.srTiles+"\t"+result.srX+"\t"+result.srY+"\n");
-                    progress.update((i+1.0)/total,"Çok kare hizalanıyor • "+(i+1)+"/"+total);
+                    byte[] processed=result.pixels;
+                    if(point!=null){
+                        processed=TargetTrack.crop(processed,w*scale,h*scale,point.x*scale,point.y*scale,cropW*scale,cropH*scale);
+                        if(comparison)original=TargetTrack.crop(original,w*scale,h*scale,point.x*scale,point.y*scale,cropW*scale,cropH*scale);
+                    }
+                    mux.frame(tick,comparison?new byte[][]{original,processed}:new byte[][]{processed});prior=tick;
+                    log.write(i+"\t"+tick+"\t"+fallback+"\t"+lo+"\t"+hi+"\t"+Arrays.toString(result.accepted)+"\t"+result.changed+"\t"+result.srTiles+"\t"+result.srX+"\t"+result.srY+"\t"+(point==null?"off\t-1\t-1\t0\t0":(point.valid?"valid":"held")+"\t"+point.x+"\t"+point.y+"\t"+cropW+"\t"+cropH)+"\n");
+                    progress.update((track==null?0:.25)+(track==null?1:.75)*(i+1.0)/total,(track==null?"Çok kare hizalanıyor":"Takipli kare işleniyor")+" • "+(i+1)+"/"+total);
                 }
                 verifyRawEnd(decoder,input);if(refInput!=null)verifyRawEnd(refDecoder,refInput);output.flush();
             }

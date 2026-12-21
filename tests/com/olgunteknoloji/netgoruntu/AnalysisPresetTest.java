@@ -6,13 +6,13 @@ public final class AnalysisPresetTest {
         int previous=AutoTune.SLOW|AutoTune.DENOISE|AutoTune.DEINTERLACE|AutoTune.GRAY|AutoTune.VERTICAL|AutoTune.PERSON|DetailMode.BLUR7;
         AnalysisPreset plate=AnalysisPreset.of(AnalysisPreset.PLATE),net=AnalysisPreset.of(AnalysisPreset.SHARPNESS),general=AnalysisPreset.of(AnalysisPreset.ANALYSIS);
         int pf=plate.apply(previous);
-        require(pf==(AutoTune.PLATE|AutoTune.DETAIL|TemporalFusion.FLAG|AutoTune.SLOW),"plate must replace rather than accumulate filters");
+        require(pf==(AutoTune.PLATE|AutoTune.DETAIL|TemporalFusion.FLAG|TemporalFusion.ADAPTIVE|AutoTune.SLOW),"plate must replace rather than accumulate filters");
         require((pf&(AutoTune.HORIZONTAL|AutoTune.VERTICAL|DetailMode.BLUR_MASK|AutoTune.DENOISE|AutoTune.DEINTERLACE))==0,"plate direction and blur adaptive");
         require(plate.matches(pf,plate.b,plate.c,plate.g,plate.s,plate.n),"preset active with separate slow flag");
         require(!plate.matches(pf,plate.b,plate.c,plate.g,plate.s,plate.n+1),"manual slider customization detected");
         require(!plate.matches(pf|AutoTune.GRAY,plate.b,plate.c,plate.g,plate.s,plate.n),"manual filter customization detected");
         int nf=net.apply(pf);
-        require(nf==(AutoTune.DETAIL|TemporalFusion.FLAG|AutoTune.SLOW),"sharpness preset removes plate");
+        require(nf==(AutoTune.DETAIL|TemporalFusion.FLAG|TemporalFusion.ADAPTIVE|AutoTune.SLOW),"sharpness preset removes plate");
         int gf=general.apply(nf);
         require(gf==(AutoTune.AUTO|AutoTune.SLOW),"analysis preset does not force slow multi-frame mode");
         require(AnalysisPreset.clear(gf)==AutoTune.SLOW&&AnalysisPreset.clear(AutoTune.PLATE)==0,"reset preserves playback only");

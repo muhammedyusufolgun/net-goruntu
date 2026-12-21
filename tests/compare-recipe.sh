@@ -10,7 +10,7 @@ TEST=tests/com/olgunteknoloji/netgoruntu/ComparisonRecipeTest.java
 mkdir -p "$D/classes"
 TIMING=app/src/main/java/com/olgunteknoloji/netgoruntu/PlaybackTiming.java
 DETAIL=app/src/main/java/com/olgunteknoloji/netgoruntu/DetailMode.java
-SOURCES=(tests/android/graphics/RectF.java "$SRC" app/src/main/java/com/olgunteknoloji/netgoruntu/Perspective.java "$VIEW" "$TIMING" "$DETAIL" app/src/main/java/com/olgunteknoloji/netgoruntu/TemporalFusion.java app/src/main/java/com/olgunteknoloji/netgoruntu/SuperResolution.java "$TEST")
+SOURCES=(tests/android/graphics/RectF.java "$SRC" app/src/main/java/com/olgunteknoloji/netgoruntu/Perspective.java "$VIEW" "$TIMING" "$DETAIL" app/src/main/java/com/olgunteknoloji/netgoruntu/TemporalFusion.java app/src/main/java/com/olgunteknoloji/netgoruntu/TargetTrack.java app/src/main/java/com/olgunteknoloji/netgoruntu/SuperResolution.java "$TEST")
 if [[ -f "$JAR" ]]; then CP="$JAR"; else CP="$D/classes"; SOURCES+=(tests/host-stubs/org/json/*.java); fi
 if command -v javac >/dev/null; then javac -cp "$CP" -d "$D/classes" "${SOURCES[@]}"
 elif [[ -n "${ECJ_JAR:-}" ]]; then java -jar "$ECJ_JAR" -1.8 -cp "$CP" -d "$D/classes" "${SOURCES[@]}"

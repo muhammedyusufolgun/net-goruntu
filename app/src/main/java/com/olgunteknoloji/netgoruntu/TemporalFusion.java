@@ -10,11 +10,11 @@ import java.util.Arrays;
  * the reverse match is consistent, and its individual samples pass a residual gate.
  */
 final class TemporalFusion {
-    static final int FLAG=1<<20, WINDOW9=1<<22, WINDOW15=1<<23, RADIUS=2, MAX_RADIUS=7, MAX_PIXELS=12_000_000;
-    static final String MODEL="motion_compensated_luma_adaptive_window_v2";
-    static int radius(int flags){return (flags&WINDOW15)!=0?7:(flags&WINDOW9)!=0?4:RADIUS;}
+    static final int FLAG=1<<20, WINDOW9=1<<22, WINDOW15=1<<23, ADAPTIVE=1<<26, RADIUS=2, MAX_RADIUS=7, MAX_PIXELS=12_000_000;
+    static final String MODEL="motion_compensated_luma_adaptive_window_v3";
+    static int radius(int flags){return (flags&(WINDOW15|ADAPTIVE))!=0?7:(flags&WINDOW9)!=0?4:RADIUS;}
     static int window(int flags){return radius(flags)*2+1;}
-    static int cycle(int flags){int base=flags&~(WINDOW9|WINDOW15);return (flags&WINDOW15)!=0?base:(flags&WINDOW9)!=0?base|WINDOW15:base|WINDOW9;}
+    static int cycle(int flags){int base=flags&~(WINDOW9|WINDOW15|ADAPTIVE);return (flags&ADAPTIVE)!=0?base:(flags&WINDOW15)!=0?base|ADAPTIVE:(flags&WINDOW9)!=0?base|WINDOW15:base|WINDOW9;}
     interface Check {void check() throws Exception;}
     static int size(int w,int h){
         long n=(long)w*h;
@@ -105,14 +105,51 @@ final class TemporalFusion {
         double quality=Math.max(.15,1-best/20.0);
         return new Match(bx,by,best,quality/(1+.15*(distance-1)));
     }
+    // Reject byte-identical decoded frames as independent temporal evidence.
+    static boolean[] unique(List<byte[]> frames,int center){
+        boolean[] keep=new boolean[frames.size()];keep[center]=true;
+        for(int d=1;d<frames.size();d++)for(int i:new int[]{center-d,center+d}){
+            if(i<0||i>=frames.size())continue;
+            boolean duplicate=false;
+            for(int j=0;j<keep.length;j++)if(keep[j]&&Arrays.equals(frames.get(i),frames.get(j))){duplicate=true;break;}
+            keep[i]=!duplicate;
+        }
+        return keep;
+    }
+    static Match[] matching(List<byte[]> frames,int center,int w,int h,int l,int t,int r,int b,boolean adaptive,boolean phases,boolean[] unique,Check check)throws Exception{
+        Match[] matches=new Match[frames.size()];
+        int good=0,px=0,py=0;boolean before=false,after=false;
+        for(int d=1;d<=MAX_RADIUS;d++){
+            for(int i:new int[]{center-d,center+d}){
+                if(i<0||i>=frames.size()||!unique[i])continue;
+                check.check();
+                Match m=match(frames.get(center),frames.get(i),w,h,l,t,r,b,d);
+                if(m==null)continue;
+                matches[i]=m;
+                if(m.cost<=10){good++;before|=i<center;after|=i>center;
+                    if(Math.abs(m.x-Math.rint(m.x))>=.23)px++;
+                    if(Math.abs(m.y-Math.rint(m.y))>=.23)py++;
+                }
+            }
+            // Start locally; expand to 9 then 15 on insufficient trustworthy samples
+            // or missing fractional offsets for reconstruction. Never count repeated frames.
+            if(adaptive&&(d==2||d==4)&&good>=3&&
+                (center==0||before)&&(center==frames.size()-1||after)&&
+                (!phases||Math.max(px,py)>=2))break;
+        }
+        return matches;
+    }
     static Result fuse(List<byte[]> frames,int center,int w,int h,Area roi,Check check)throws Exception{
+        return fuse(frames,center,w,h,roi,false,check);
+    }
+    static Result fuse(List<byte[]> frames,int center,int w,int h,Area roi,boolean adaptive,Check check)throws Exception{
         int n=size(w,h);
         if(center<0||center>=frames.size()||frames.size()>2*MAX_RADIUS+1)throw new IllegalArgumentException("Geçersiz kare penceresi");
         for(byte[] f:frames)if(f.length!=n)throw new IllegalArgumentException("Geçersiz YUV kare boyutu");
         byte[] original=frames.get(center),out=original.clone();
         int l=Math.max(0,Math.min(w-1,roi.l)),t=Math.max(0,Math.min(h-1,roi.t));
         int r=Math.max(l+1,Math.min(w,roi.r)),b=Math.max(t+1,Math.min(h,roi.b));
-        int[] accepted=new int[frames.size()];int total=0;long changed=0;
+        int[] accepted=new int[frames.size()];int total=0;long changed=0;boolean[] unique=unique(frames,center);
         // Bound search cost for large mobile frames. For small selected ROIs use compact tiles.
         int tile=Math.max(24,(int)Math.ceil(Math.sqrt((long)(r-l)*(b-t)/180.0)));
         for(int top=t;top<b;top+=tile)for(int left=l;left<r;left+=tile){
@@ -120,11 +157,8 @@ final class TemporalFusion {
             int right=Math.min(r,left+tile),bottom=Math.min(b,top+tile);
             int pad=Math.max(8,tile/4);
             int pl=Math.max(0,left-pad),pt=Math.max(0,top-pad),pr=Math.min(w,right+pad),pb=Math.min(h,bottom+pad);
-            Match[] matches=new Match[frames.size()];boolean any=false;
-            for(int i=0;i<frames.size();i++)if(i!=center){
-                Match m=match(original,frames.get(i),w,h,pl,pt,pr,pb,Math.abs(i-center));
-                if(m!=null){matches[i]=m;any=true;}
-            }
+            Match[] matches=matching(frames,center,w,h,pl,pt,pr,pb,adaptive,false,unique,check);boolean any=false;
+            for(Match m:matches)if(m!=null){any=true;break;}
             if(!any)continue;
             boolean[] used=new boolean[frames.size()];
             double[] detailValue=new double[frames.size()];int[] detailDirection=new int[frames.size()];

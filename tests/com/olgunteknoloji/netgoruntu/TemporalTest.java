@@ -60,6 +60,29 @@ public final class TemporalTest {
         require(edge.pixels.length==center.length,"boundary window");
         System.out.println("PASS source immutability, ROI/chroma, rejected cut, flat field, edge windows.");
     }
+    static void adaptiveAndTrack()throws Exception{
+        List<byte[]> candidates=new ArrayList<>();
+        for(int i=-7;i<=7;i++)candidates.add(frame(i*2,0,241+i,true));
+        TemporalFusion.Result near=TemporalFusion.fuse(candidates,7,W,H,ROI,true,()->{});
+        require(near.used(7)>=3&&near.used(7)<15,"adaptive not limiting reliable local matches");
+        byte[] cut=candidates.get(7).clone();Arrays.fill(cut,0,W*H,(byte)235);
+        for(int i=5;i<=9;i++)if(i!=7)candidates.set(i,cut.clone());
+        TemporalFusion.Result wide=TemporalFusion.fuse(candidates,7,W,H,ROI,true,()->{});
+        require(wide.used(7)>=3&&wide.accepted[5]==0&&wide.accepted[9]==0,"adaptive failed to expand or rejected cut");
+        List<byte[]> dup=new ArrayList<>();for(int i=0;i<15;i++)dup.add(candidates.get(7).clone());
+        require(TemporalFusion.fuse(dup,7,W,H,ROI,true,()->{}).used(7)==1,"duplicate counted as independent");
+        TemporalFusion.Area box=new TemporalFusion.Area(46,24,116,68);
+        TargetTrack track=new TargetTrack(frame(0,0,11,false),W,H,box);
+        for(int i=1;i<=4;i++){
+            TargetTrack.Point point=track.advance(frame(i*4,0,11+i,false));
+            require(point.valid&&Math.abs(point.x-(46+i*4))<=2,"tracking offset "+i+" "+point.x+" "+point.valid);
+        }
+        TargetTrack.Point lost=track.advance(cut);
+        require(!lost.valid&&!track.advance(frame(20,0,12,false)).valid&&track.point().x==lost.x,"wrong relock");
+        byte[] cropped=TargetTrack.crop(frame(0,0,1,false),W,H,46,24,70,44);
+        require(cropped.length==TemporalFusion.size(70,44)&&cropped[0]==frame(0,0,1,false)[24*W+46],"track crop samples");
+        System.out.println("PASS adaptive nearest window, extended window after rejection, duplicates, moving target, loss/no relock.");
+    }
     static void fixture(File dir)throws Exception{
         try(OutputStream o=new BufferedOutputStream(new FileOutputStream(new File(dir,"source.mkv")))){
             TemporalMatroska m=new TemporalMatroska(o,W,H,1,10);
@@ -71,7 +94,7 @@ public final class TemporalTest {
     }
     public static void main(String[] args)throws Exception{
         File dir=new File(args[0]);
-        if(args.length==3){testFusion();fixture(dir);}
+        if(args.length==3){testFusion();adaptiveAndTrack();fixture(dir);}
         FfEngine engine=new FfEngine(new File(args[1]),new File(args[2]));FfEngine.Meta meta=new FfEngine.Meta();meta.fps=10;meta.start=0;meta.container="matroska";meta.width=W;meta.height=H;
         RectF area=new RectF(ROI.l/(float)W,ROI.t/(float)H,ROI.r/(float)W,ROI.b/(float)H);
         Recipe r=new Recipe(0,0,0,45,0,false,false,false,0,area,Collections.emptyList(),0,N-1,false,1,TemporalFusion.FLAG);
@@ -116,6 +139,35 @@ public final class TemporalTest {
         final int[] early={0};engine.scanRaw(source,meta,0,N-1,W,H,(i,data)->++early[0]<3,diag,(f,l)->{});
         require(early[0]==3,"early stop scan");
         System.out.println("PASS wide 15-frame stream, native source scan, early tracking stop.");
+        Recipe tracking=r.withTracking(5);
+        TargetTrack.Point[] points=engine.trackPlan(source,meta,tracking,W,H,N,diag,(f,l)->{});
+        require(points[0].valid&&points[N-1].valid&&Math.abs(points[0].x-(44-20))<=2&&Math.abs(points[N-1].x-(44+24))<=2,
+            "bidirectional plan: "+points[0].x+" "+points[0].valid+" / "+points[N-1].x+" "+points[N-1].valid);
+        engine.temporalTranscode(source,meta,tracking,false,false,W,H,idx,new File(dir,"tracked.mp4"),diag,new File(dir,"tracked.tsv"),(f,l)->{});
+        require(engine.lastTrackValid==N,"tracked stream lost target");
+        engine.temporalTranscode(source,meta,tracking,false,true,W,H,idx,new File(dir,"trackedcompare.mp4"),diag,new File(dir,"trackedcompare.tsv"),(f,l)->{});
+        engine.temporalTranscode(source,meta,tracking.reference(),false,false,W,H,idx,new File(dir,"trackedreference.mp4"),diag,new File(dir,"trackedreference.tsv"),(f,l)->{});
+        List<String> trackedRows=Files.readAllLines(new File(dir,"tracked.tsv").toPath());
+        require(trackedRows.size()==N+1&&trackedRows.get(1).split("\t")[10].equals("valid")&&!trackedRows.get(1).split("\t")[11].equals(trackedRows.get(N).split("\t")[11]),"tracking coordinates not logged");
+        require(Files.readAllLines(new File(dir,"trackedcompare.tsv").toPath()).equals(trackedRows),"comparison tracking differs");
+        // Full export must preserve frames after a cut but stop following the target.
+        File cutSource=new File(dir,"cut-source.mkv");
+        try(OutputStream o=new BufferedOutputStream(new FileOutputStream(cutSource))){
+            TemporalMatroska mux=new TemporalMatroska(o,W,H,1,10);
+            for(int i=0;i<N;i++){
+                byte[] pixels=frame((i-5)*4,0,800+i,true);
+                if(i>=9)Arrays.fill(pixels,0,W*H,(byte)235);
+                mux.frame(tick(i),pixels);
+            }
+        }
+        engine.temporalTranscode(cutSource,meta,tracking,false,false,W,H,idx,new File(dir,"trackedlost.mp4"),diag,new File(dir,"trackedlost.tsv"),(f,l)->{});
+        List<String> lossRows=Files.readAllLines(new File(dir,"trackedlost.tsv").toPath());
+        require(engine.lastTrackValid==9&&lossRows.size()==N+1,"tracked loss did not preserve source count");
+        String[] lastValid=lossRows.get(9).split("\t");
+        for(int i=10;i<=N;i++){String[] lost=lossRows.get(i).split("\t");
+            require(lost[10].equals("held")&&lost[11].equals(lastValid[11])&&lost[6].equals("0")&&lost[7].equals("0"),"loss fallback provenance");
+        }
+        System.out.println("PASS actual tracked processed/reference/comparison MP4, aligned crop, held crop after loss, per-frame provenance.");
         System.out.println("PASS Android-shared temporal preview, processed and comparison streaming, retiming.");
     }
 }

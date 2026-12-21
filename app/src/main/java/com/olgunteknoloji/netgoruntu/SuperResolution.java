@@ -115,7 +115,7 @@ final class SuperResolution {
         byte[] ref=frames.get(center);
         int optical=(int)Math.round(strength*(.65+.0875*(DetailMode.blurSize(profiles)-3)));
         int diagonal=DetailMode.diagonal(profiles),axes=DetailMode.axes(profiles),optX=(axes&DetailMode.HORIZONTAL)!=0?optical:0,optY=(axes&DetailMode.VERTICAL)!=0?optical:0;
-        int sxCount=0,syCount=0,restored=0;
+        int sxCount=0,syCount=0,restored=0;boolean[] unique=TemporalFusion.unique(frames,center);int[] accepted=fused.accepted.clone();
         int l=clamp(roi.l,0,w-1),t=clamp(roi.t,0,h-1),r=clamp(roi.r,l+1,w),b=clamp(roi.b,t+1,h);
         int tile=Math.max(24,(int)Math.ceil(Math.sqrt((long)(r-l)*(b-t)/144.0)));
         for(int top=t;top<b;top+=tile)for(int left=l;left<r;left+=tile){
@@ -123,14 +123,14 @@ final class SuperResolution {
             int right=Math.min(r,left+tile),bottom=Math.min(b,top+tile);
             int ml=Math.max(0,left-8),mt=Math.max(0,top-8),mr=Math.min(w,right+8),mb=Math.min(h,bottom+8);
             if(!TemporalFusion.texture(ref,w,ml,mt,mr,mb,Math.max(2,tile/9)))continue;
-            TemporalFusion.Match[] matches=new TemporalFusion.Match[frames.size()];
+            TemporalFusion.Match[] matches=TemporalFusion.matching(frames,center,w,h,ml,mt,mr,mb,(profiles&TemporalFusion.ADAPTIVE)!=0,true,unique,check);
             matches[center]=new TemporalFusion.Match(0,0,0,1.25);
             int phaseX=0,phaseY=0,contributors=0;
             for(int i=0;i<frames.size();i++)if(i!=center){
-                TemporalFusion.Match m=TemporalFusion.match(ref,frames.get(i),w,h,ml,mt,mr,mb,Math.abs(i-center));
+                TemporalFusion.Match m=matches[i];
                 if(m==null)continue;
                 m=refine(ref,frames.get(i),w,h,ml,mt,mr,mb,m);
-                if(!Double.isFinite(m.cost)||m.cost>12)continue;
+                if(!Double.isFinite(m.cost)||m.cost>12){matches[i]=null;continue;}
                 matches[i]=m;contributors++;if(fraction(m.x)>=.23)phaseX++;if(fraction(m.y)>=.23)phaseY++;
             }
             // Two accepted neighbors are required. Integer translations alone
@@ -139,7 +139,7 @@ final class SuperResolution {
             int pl=Math.max(0,left-4),pt=Math.max(0,top-4),pr=Math.min(w,right+4),pb=Math.min(h,bottom+4);
             int pw=2*(pr-pl),ph=2*(pb-pt),size=pw*ph;
             Observations obs=new Observations((pr-pl+3)*(pb-pt+3)*frames.size());
-            int validNeighbors=0,sampleX=0,sampleY=0;
+            int validNeighbors=0,sampleX=0,sampleY=0;boolean[] observed=new boolean[frames.size()];
             for(int i=0;i<matches.length;i++){
                 TemporalFusion.Match m=matches[i];if(m==null)continue;
                 byte[] src=frames.get(i);int start=obs.n;
@@ -152,8 +152,8 @@ final class SuperResolution {
                     obs.add(2*(cx-pl),2*(cy-pt),pw,ph,v,(float)(m.weight/(1+err/30)));
                 }
                 if(i!=center&&obs.n-start>=Math.max(8,(right-left)*(bottom-top)/4)){
-                    validNeighbors++;if(fraction(m.x)>=.23)sampleX++;if(fraction(m.y)>=.23)sampleY++;
-                }
+                    observed[i]=true;validNeighbors++;if(fraction(m.x)>=.23)sampleX++;if(fraction(m.y)>=.23)sampleY++;
+                }else if(i!=center)obs.n=start;
             }
             if(validNeighbors<2||Math.max(sampleX,sampleY)<2||obs.n<12)continue;
             float[] initial=new float[size],estimate=new float[size],pred=new float[size],tmp=new float[size],grad=new float[size],smooth=new float[size],cov=new float[size],den=new float[size],lo=new float[size],hi=new float[size];
@@ -189,8 +189,8 @@ final class SuperResolution {
                 float feather=Math.min(1,(Math.min(Math.min(x-2*left+1,2*right-x),Math.min(y-2*top+1,2*bottom-y)))/5f);
                 out[k]=(byte)Math.round(initial[i]+feather*(estimate[i]-initial[i]));
             }
-            restored++;if(sampleX>=2)sxCount++;if(sampleY>=2)syCount++;
+            restored++;for(int i=0;i<observed.length;i++)if(observed[i])accepted[i]++;if(sampleX>=2)sxCount++;if(sampleY>=2)syCount++;
         }
-        return new TemporalFusion.Result(out,fused.accepted,fused.totalTiles,fused.changed,restored,sxCount,syCount,2);
+        return new TemporalFusion.Result(out,accepted,fused.totalTiles,fused.changed,restored,sxCount,syCount,2);
     }
 }
