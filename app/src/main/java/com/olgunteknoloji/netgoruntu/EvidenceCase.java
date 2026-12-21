@@ -18,12 +18,12 @@ import java.util.zip.*;
 
 /** Private case workspace, byte-for-byte import, hash chained and device-signed audit entries. */
 final class EvidenceCase {
-    static final String VERSION="2.0.0";
+    static final String VERSION="2.1.0";
     final Context context; final File dir,source,diagnostic,metadata,indexBin,indexTsv,audit,engineVersion,publicKey;
     final String id,name; String operator; String sha256="",sha512="",head="GENESIS"; long sourceBytes=0; int seq=0;
     final PrivateKey signing; final String certificatePem;
-    EvidenceCase(Context c,String name,String operator)throws Exception {
-        context=c;this.name=name;this.operator=operator;id=UUID.randomUUID().toString();dir=new File(c.getFilesDir(),"cases/"+id);if(!dir.mkdirs())throw new IOException("İnceleme klasörü oluşturulamadı.");
+    EvidenceCase(Context c,String name,String operator,boolean temporary)throws Exception {
+        context=c;this.name=name;this.operator=operator;id=UUID.randomUUID().toString();dir=new File(temporary?c.getCacheDir():c.getFilesDir(),"cases/"+id);if(!dir.mkdirs())throw new IOException("İnceleme klasörü oluşturulamadı.");
         String suffix=name.lastIndexOf('.')>=0?name.substring(name.lastIndexOf('.')).replaceAll("[^a-zA-Z0-9.]",""):"";if(suffix.length()>16)suffix="";
         source=new File(dir,"source"+suffix);diagnostic=new File(dir,"engine-warnings.log");metadata=new File(dir,"metadata.json");indexBin=new File(dir,"frame-index.bin");indexTsv=new File(dir,"frames.tsv");audit=new File(dir,"audit.jsonl");engineVersion=new File(dir,"engine-version.txt");publicKey=new File(dir,"signing-public.pem");
         KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);String alias="netgoruntu-evidence-v2";
