@@ -49,13 +49,13 @@ fi
 cd "$WORK/ffmpeg"
 export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
-if [[ ! -f config.h ]] || ! grep -q "^#define CONFIG_ATEMPO_FILTER 1" config_components.h || ! grep -q "^#define CONFIG_HSTACK_FILTER 1" config_components.h || ! grep -q "^#define CONFIG_CAS_FILTER 1" config_components.h || ! grep -q "^#define CONFIG_SETTB_FILTER 1" config_components.h || ! grep -q "^#define CONFIG_SETTS_BSF 1" config_components.h || ! grep -q "^#define CONFIG_CONVOLUTION_FILTER 1" config_components.h; then
+if [[ ! -f config.h ]] || ! grep -q "^#define CONFIG_ATEMPO_FILTER 1" config_components.h || ! grep -q "^#define CONFIG_HSTACK_FILTER 1" config_components.h || ! grep -q "^#define CONFIG_CAS_FILTER 1" config_components.h || ! grep -q "^#define CONFIG_SETTB_FILTER 1" config_components.h || ! grep -q "^#define CONFIG_SETTS_BSF 1" config_components.h || ! grep -q "^#define CONFIG_CONVOLUTION_FILTER 1" config_components.h || ! grep -q "^#define CONFIG_RAWVIDEO_DECODER 1" config_components.h; then
  ./configure --prefix="$PREFIX" --target-os=android --arch="$ARCH" --cpu="$CPU" --enable-cross-compile --cc="$CC" --cxx="$CXX" --ar="$AR" --ranlib="$RANLIB" --nm="$NM" --strip="$STRIP" --sysroot="$TC/sysroot" --disable-shared --enable-static --disable-doc --disable-debug --disable-ffplay --disable-network --disable-autodetect --enable-pic --enable-gpl --enable-libx264 --enable-libdav1d --enable-zlib --disable-x86asm --disable-everything \
- --enable-demuxer=mov,matroska,avi,asf,mpegps,mpegts,mpegvideo,h264,hevc,vvc,ivf,obu,av1,dhav,mjpeg,mjpeg_2000,mp3,aac,flv,ogg,image2,image2pipe \
- --enable-decoder=h264,hevc,vvc,libdav1d,mpeg1video,mpeg2video,mpeg4,mjpeg,mjpegb,vc1,wmv1,wmv2,wmv3,h263,h263p,vp8,vp9,msmpeg4v1,msmpeg4v2,msmpeg4v3,aac,aac_latm,ac3,eac3,mp3,mp2,opus,vorbis,flac,pcm_alaw,pcm_mulaw,pcm_s16le,pcm_s16be,pcm_u8,pcm_s24le,pcm_s32le,adpcm_g726,adpcm_g726le,adpcm_ima_wav,adpcm_ima_qt,adpcm_ms,wmav1,wmav2,wmapro,amrnb,amrwb,png \
+ --enable-demuxer=mov,matroska,avi,asf,mpegps,mpegts,mpegvideo,h264,hevc,vvc,ivf,obu,av1,dhav,mjpeg,mjpeg_2000,mp3,aac,flv,ogg,image2,image2pipe,rawvideo \
+ --enable-decoder=h264,hevc,vvc,libdav1d,mpeg1video,mpeg2video,mpeg4,mjpeg,mjpegb,vc1,wmv1,wmv2,wmv3,h263,h263p,vp8,vp9,msmpeg4v1,msmpeg4v2,msmpeg4v3,aac,aac_latm,ac3,eac3,mp3,mp2,opus,vorbis,flac,pcm_alaw,pcm_mulaw,pcm_s16le,pcm_s16be,pcm_u8,pcm_s24le,pcm_s32le,adpcm_g726,adpcm_g726le,adpcm_ima_wav,adpcm_ima_qt,adpcm_ms,wmav1,wmav2,wmapro,amrnb,amrwb,png,rawvideo \
  --enable-parser=h264,hevc,vvc,av1,mpeg4video,mpegvideo,mjpeg,vc1,h263,vp8,vp9,aac,aac_latm,ac3,mpegaudio,opus,flac \
- --enable-muxer=mp4,mov,image2,image2pipe,null,matroska,framehash,framemd5 \
- --enable-encoder=libx264,aac,png,wrapped_avframe,pcm_s16le \
+ --enable-muxer=mp4,mov,image2,image2pipe,null,matroska,framehash,framemd5,rawvideo \
+ --enable-encoder=libx264,aac,png,wrapped_avframe,pcm_s16le,rawvideo \
  --enable-filter=buffer,buffersink,abuffer,abuffersink,eq,unsharp,cas,convolution,hqdn3d,format,scale,crop,setsar,bwdif,yadif,select,setpts,settb,aresample,asetpts,atempo,drawbox,colorchannelmixer,transpose,hflip,vflip,trim,atrim,fps,pad,split,hstack,metadata,anull,null,nullsink,anullsink,histogram,normalize \
  --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,vvc_mp4toannexb,aac_adtstoasc,extract_extradata,filter_units,vp9_superframe,av1_frame_split,setts \
  --enable-protocol=file,pipe --extra-cflags="-I$PREFIX/include -fPIE" --extra-ldflags="-L$PREFIX/lib -pie -Wl,-z,max-page-size=16384" --extra-libs="-lm"

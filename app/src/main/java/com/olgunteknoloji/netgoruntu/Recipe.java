@@ -39,6 +39,13 @@ final class Recipe {
         String fit="scale=w=min(960\\,iw):h=min(1080\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p";
         return "[0:v:0]split=2[raw][filtered];[raw]"+reference().graph(false,true)+","+fit+"[left];[filtered]"+graph(presentation,true)+","+fit+"[right];[left][right]hstack=inputs=2:shortest=0,"+timing+"[comparison]";
     }
+    boolean temporalRequested(){return (profiles&TemporalFusion.FLAG)!=0;}
+    boolean temporalEnabled(){return temporalRequested()&&!deinterlace;}
+    String temporalComparisonGraph(boolean presentation,String timing){
+        // Both raw center and reconstructed frame have identical timestamp and geometry.
+        String fit="scale=w=min(960\\,iw):h=min(1080\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p";
+        return "[0:v:0]"+reference().graph(false,true,false)+","+fit+"[left];[0:v:1]"+graph(presentation,true,false)+","+fit+"[right];[left][right]hstack=inputs=2:shortest=0,"+timing+"[comparison]";
+    }
     static String f(double v){return String.format(Locale.US,"%.6f",v);}
     static String rect(RectF r) {return "crop=w=max(2\\,trunc(iw*"+f(r.width())+"/2)*2):h=max(2\\,trunc(ih*"+f(r.height())+"/2)*2):x=trunc(iw*"+f(r.left)+"/2)*2:y=trunc(ih*"+f(r.top)+"/2)*2";}
     String graph(boolean presentation,boolean clip){return graph(presentation,clip,true);}
@@ -78,7 +85,7 @@ final class Recipe {
         return a.isEmpty()?"null":String.join(",",a);
     }
     JSONObject json() throws JSONException {
-        JSONObject j=new JSONObject().put("brightness",brightness).put("contrast",contrast).put("gamma",gamma).put("sharpness",sharpness).put("noise_reduction",noise).put("grayscale",gray).put("normalize",normalize).put("deinterlace",deinterlace).put("rotation_clockwise",rotation).put("start_frame_zero_based",first).put("end_frame_inclusive_zero_based",last).put("limit_1080p",hdLimit).put("speed",speed).put("base_frame_rate",frameRate).put("timing_mode",frameRate==0?"source_timestamps":"sequential_source_frames").put("selected_profiles",profiles).put("blur_model",DetailMode.active(profiles)?"regularized_triangular_psf":"none").put("blur_model_width_px",DetailMode.active(profiles)?DetailMode.blurSize(profiles):0).put("blur_model_direction",DetailMode.active(profiles)?DetailMode.directionLabel(profiles):"none").put("generative_ai",false).put("preview_filtergraph",graph(false,false)).put("mp4_filtergraph_unmasked",graph(false,true)).put("mp4_filtergraph_presentation",graph(true,true));
+        JSONObject j=new JSONObject().put("brightness",brightness).put("contrast",contrast).put("gamma",gamma).put("sharpness",sharpness).put("noise_reduction",noise).put("grayscale",gray).put("normalize",normalize).put("deinterlace",deinterlace).put("rotation_clockwise",rotation).put("start_frame_zero_based",first).put("end_frame_inclusive_zero_based",last).put("limit_1080p",hdLimit).put("speed",speed).put("base_frame_rate",frameRate).put("timing_mode",frameRate==0?"source_timestamps":"sequential_source_frames").put("selected_profiles",profiles).put("blur_model",DetailMode.active(profiles)?"regularized_triangular_psf":"none").put("blur_model_width_px",DetailMode.active(profiles)?DetailMode.blurSize(profiles):0).put("blur_model_direction",DetailMode.active(profiles)?DetailMode.directionLabel(profiles):"none").put("temporal_requested",temporalRequested()).put("temporal_model",temporalEnabled()?TemporalFusion.MODEL:"none").put("temporal_window_max",temporalEnabled()?5:1).put("temporal_pts_resolution_us",temporalEnabled()?100:0).put("temporal_luma_only",temporalEnabled()).put("generative_ai",false).put("preview_filtergraph",graph(false,false)).put("mp4_filtergraph_unmasked",graph(false,true)).put("mp4_filtergraph_presentation",graph(true,true));
         if(crop!=null)j.put("crop_normalized",rectJson(crop));if(outputViewport!=null)j.put("output_viewport_normalized",rectJson(outputViewport));
         JSONArray m=new JSONArray();for(RectF r:masks)m.put(rectJson(r));j.put("presentation_masks_normalized",m);return j;
     }

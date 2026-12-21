@@ -6,7 +6,7 @@ SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/tmp/netg-sdk}}"
 JAR="$SDK/platforms/android-35/android.jar"
 SRC=app/src/main/java/com/olgunteknoloji/netgoruntu
 mkdir -p "$D/classes"
-SOURCES=(tests/android/graphics/RectF.java tests/android/graphics/Bitmap.java "$SRC/Recipe.java" "$SRC/PlaybackTiming.java" "$SRC/DetailMode.java" "$SRC/AutoTune.java" "$SRC/FrameFilters.java" tests/com/olgunteknoloji/netgoruntu/TextPlateRecipeTest.java)
+SOURCES=(tests/android/graphics/RectF.java tests/android/graphics/Bitmap.java "$SRC/Recipe.java" "$SRC/TemporalFusion.java" "$SRC/PlaybackTiming.java" "$SRC/DetailMode.java" "$SRC/AutoTune.java" "$SRC/FrameFilters.java" tests/com/olgunteknoloji/netgoruntu/TextPlateRecipeTest.java)
 if [[ -f "$JAR" ]]; then CP="$JAR"; else CP="$D/classes"; SOURCES+=(tests/host-stubs/org/json/*.java); fi
 if command -v javac >/dev/null; then javac -cp "$CP" -d "$D/classes" "${SOURCES[@]}"
 elif [[ -n "${ECJ_JAR:-}" ]]; then java -jar "$ECJ_JAR" -1.8 -cp "$CP" -d "$D/classes" "${SOURCES[@]}"

@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
     ProgressBar progress;Button open,save,play,cancel,blurButton,slowButton,fpsDown,fpsUp,originalMode,processedMode,compareMode,seekExact,prev,next,back,forward,chooseCrop,chooseMask,clearCrop,clearMasks,maskToggle,rotate,find;
     // The worker owns these source/MP4 caches. The UI only receives immutable bitmap snapshots.
     EvidenceCase rawOwner,preparedOwner;int rawFrame=-1,deintFrame=-1,shownFrame=-1;
-    Bitmap rawBitmap;File rawPng,deintPng,pendingSave;final File[] preparedFiles=new File[4];final String[] preparedKeys={"","","",""};
+    Bitmap rawBitmap;File rawPng,deintPng,pendingSave,temporalRaw;EvidenceCase temporalOwner;String temporalKey="",temporalSummary="";final File[] preparedFiles=new File[4];final String[] preparedKeys={"","","",""};
     static final class Input {
         final EvidenceCase ec;final FfEngine.Meta md;final int frame,total,flags,rot,b,c,g,s,n,frameRate;final double speed;final RectF crop;final List<RectF> masks;final boolean presentation;
         Input(EvidenceCase ec,FfEngine.Meta md,int frame,int total,int flags,int rot,int b,int c,int g,int s,int n,RectF crop,List<RectF> masks,double speed,int frameRate,boolean presentation){
@@ -40,7 +40,7 @@ public final class MainActivity extends Activity {
             this.crop=crop==null?null:new RectF(crop);this.masks=new ArrayList<>();for(RectF m:masks)this.masks.add(new RectF(m));
         }
     }
-    static final class Preview {Bitmap full,ref,processed;Recipe recipe;}
+    static final class Preview {Bitmap full,ref,processed;Recipe recipe;String temporalSummary="";}
     int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(1);return l;}
     LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setOrientation(0);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
@@ -158,6 +158,9 @@ public final class MainActivity extends Activity {
 
         LinearLayout filters=card();title(filters,"Otomatik iyileştirme");
         LinearLayout p1=row();slowButton=button("Yavaşlat 1,00×",false,this::cycleSpeed);slowButton.setMaxLines(1);slowButton.setHorizontallyScrolling(false);slowButton.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,TypedValue.COMPLEX_UNIT_SP);equal(p1,profile("Otomatik",AutoTune.AUTO),profile("Netlik",AutoTune.DETAIL),slowButton);add(filters,p1,-2);space(filters,5);
+        Button multi=profile("Çok kare (5)",TemporalFusion.FLAG);
+        multi.setOnLongClickListener(v->{new AlertDialog.Builder(this).setTitle("Çok kare iyileştirme").setMessage("Seçili kareyi çevresindeki en çok dört kaynak kareyle bölgesel olarak hizalar. Güvenilir eşleşmelerin parlaklık örneklerini birleştirir. Eşleşme yetersizse merkez kare korunur. Plaka ve Netlik ile birlikte kullanılabilir; yapay karakter üretmez. Taramalı kayıtta tek kare işlemi uygulanır.").setPositiveButton("Tamam",null).show();return true;});
+        add(filters,multi,42);space(filters,5);
         LinearLayout cadence=row();fpsDown=button("Kare -",false,()->changeFps(-1));fpsUp=button("Kare +",false,()->changeFps(1));
         cadence.addView(fpsDown,new LinearLayout.LayoutParams(dp(76),dp(36)));fpsLabel=text("Kaynak",13,DARK,true);fpsLabel.setGravity(Gravity.CENTER);
         cadence.addView(fpsLabel,new LinearLayout.LayoutParams(0,dp(36),1));cadence.addView(fpsUp,new LinearLayout.LayoutParams(dp(76),dp(36)));add(filters,cadence,-2);
@@ -219,7 +222,7 @@ public final class MainActivity extends Activity {
         stopPlayback();directOriginalFailed=false;loaded=false;frames=0;current=0;shownFrame=-1;crop=null;rotation=0;selectMask=false;viewer.selecting=false;masks.clear();maskPresentation=false;updateMaskControls();position.setText("Kare: —");state.setText("");effective.setText("Filtre yok");viewer.setImages(null,null,true);start("Dosya içeri alınıyor…");
         work.execute(()->{try{
             if(evidence!=null){removeTree(evidence.dir);evidence=null;meta=null;}
-            rawOwner=null;rawBitmap=null;rawFrame=-1;deintFrame=-1;preparedOwner=null;Arrays.fill(preparedFiles,null);Arrays.fill(preparedKeys,"");
+            rawOwner=null;rawBitmap=null;rawFrame=-1;deintFrame=-1;preparedOwner=null;temporalOwner=null;temporalKey="";temporalRaw=null;Arrays.fill(preparedFiles,null);Arrays.fill(preparedKeys,"");
             String name="video";long bytes=-1;try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){if(c!=null&&c.moveToFirst()){name=c.getString(0);if(!c.isNull(1))bytes=c.getLong(1);}}catch(Exception ignored){}if(name==null)name="video";
             EvidenceCase ec=new EvidenceCase(this,name,"Belirtilmedi",true);evidence=ec;
             ec.copyImport(uri,bytes,engine,(f,l)->report(f<0?-1:f*.30,l));report(.31,"Video bilgisi okunuyor");engine.version(ec.engineVersion,ec.diagnostic);FfEngine.Meta md=engine.probe(ec.source,ec.name,ec.metadata,ec.diagnostic);meta=md;
@@ -251,7 +254,7 @@ public final class MainActivity extends Activity {
     Recipe resolve(Input in,FfEngine e)throws Exception{
         ensureRaw(in,e);AutoTune.Stats st=(in.flags&(AutoTune.AUTO|AutoTune.DETAIL|AutoTune.PLATE|AutoTune.PERSON|AutoTune.VEHICLE|AutoTune.TEXT|AutoTune.HORIZONTAL|AutoTune.VERTICAL))!=0?AutoTune.analyze(rawBitmap,in.crop):AutoTune.NEUTRAL;
         AutoTune.Values v=AutoTune.combine(st,in.flags,in.b,in.c,in.g,in.s,in.n);
-        return new Recipe(v.b,v.c,v.g,v.s,v.n,v.gray,v.norm,v.deint||((in.flags&AutoTune.AUTO)!=0&&in.md.interlaced),in.rot,in.crop,in.masks,0,Math.max(0,in.total-1),false,in.speed,AutoTune.resolveProfiles(st,in.flags)).withTiming(in.speed,in.frameRate);
+        return new Recipe(v.b,v.c,v.g,v.s,v.n,v.gray,v.norm,v.deint||(((in.flags&(AutoTune.AUTO|TemporalFusion.FLAG))!=0)&&in.md.interlaced),in.rot,in.crop,in.masks,0,Math.max(0,in.total-1),false,in.speed,AutoTune.resolveProfiles(st,in.flags)).withTiming(in.speed,in.frameRate);
     }
     Preview produce(Input in)throws Exception{
         Recipe r=resolve(in,previewEngine);File base=rawPng;
@@ -261,9 +264,21 @@ public final class MainActivity extends Activity {
             base=deintPng;
         }
         Preview x=new Preview();x.full=rawBitmap;x.ref=reference(rawBitmap,r);x.recipe=r;
-        String graph=r.graph(in.presentation,false,false);
-        if("null".equals(graph)&&!r.deinterlace){x.processed=rawBitmap;}
-        else{File result=new File(in.ec.dir,"live-processed.png");previewEngine.preview(base,graph,result,in.ec.diagnostic);x.processed=bitmap(result);}
+        String graph=r.graph(in.presentation,false,false);File result=new File(in.ec.dir,"live-processed.png");
+        if(r.temporalEnabled()){
+            int w=rawBitmap.getWidth(),h=rawBitmap.getHeight();String key=in.frame+"|"+(r.crop==null?"full":Recipe.rectJson(r.crop).toString());
+            if(temporalOwner!=in.ec||!key.equals(temporalKey)||temporalRaw==null||!temporalRaw.isFile()){
+                temporalOwner=null;temporalKey="";temporalRaw=new File(in.ec.dir,"live-temporal.yuv");
+                temporalSummary=previewEngine.temporalFrame(in.ec.source,in.md,r,in.frame,in.total,w,h,temporalRaw,in.ec.diagnostic);
+                temporalOwner=in.ec;temporalKey=key;
+                in.ec.append("TEMPORAL_FRAME_RECONSTRUCTED",new JSONObject().put("center_frame_zero_based",in.frame).put("first_candidate",Math.max(0,in.frame-TemporalFusion.RADIUS)).put("last_candidate",Math.min(in.total-1,in.frame+TemporalFusion.RADIUS)).put("result",temporalSummary).put("recipe",r.json()));
+            }
+            previewEngine.temporalPreview(temporalRaw,w,h,graph,result,in.ec.diagnostic);x.processed=bitmap(result);x.temporalSummary="Çok kare: "+temporalSummary;
+        }else{
+            if(r.temporalRequested())x.temporalSummary="Çok kare: taramalı görüntü / Deinterlace seçili, tek kare kullanıldı.";
+            if("null".equals(graph)&&!r.deinterlace)x.processed=rawBitmap;
+            else{previewEngine.preview(base,graph,result,in.ec.diagnostic);x.processed=bitmap(result);}
+        }
         return x;
     }
     void requestPreview(boolean reset,boolean reveal){
@@ -272,12 +287,12 @@ public final class MainActivity extends Activity {
     }
     void runPreview(){
         if(!loaded||busy||videoVisible||previewRunning||destroyed)return;
-        final long token=revision;final Input in=snapshot();final boolean reset=resetPreviewZoom;resetPreviewZoom=false;previewRunning=true;previewEngine.begin();progressLabel.setText("Canlı kare hazırlanıyor…");progress.setIndeterminate(true);
+        final long token=revision;final Input in=snapshot();final boolean reset=resetPreviewZoom;resetPreviewZoom=false;previewRunning=true;previewEngine.begin();progressLabel.setText((in.flags&TemporalFusion.FLAG)!=0?"Komşu kareler hizalanıyor…":"Canlı kare hazırlanıyor…");progress.setIndeterminate(true);
         work.execute(()->{try{
             Preview x=produce(in);
             postUi(()->{previewRunning=false;if(!busy&&!videoVisible&&loaded&&evidence==in.ec&&current==in.frame){
-                shownFrame=in.frame;viewer.presentation=in.presentation;viewer.setImages(x.ref,x.processed,reset);state.setText("Orijinal "+x.full.getWidth()+"×"+x.full.getHeight()+" • İşlenmiş "+x.processed.getWidth()+"×"+x.processed.getHeight());
-                Recipe r=x.recipe;effective.setText("Kaynak alan "+x.ref.getWidth()+"×"+x.ref.getHeight()+" px • "+(DetailMode.active(r.profiles)?DetailMode.directionLabel(r.profiles)+" ters filtre • "+DetailMode.blurSize(r.profiles)+" px • ":"")+"Etkin: Parlaklık "+r.brightness+" • Kontrast "+r.contrast+" • Gama "+r.gamma+" • Netlik "+r.sharpness+" • Gürültü "+r.noise+(r.speed<1?" • "+PlaybackTiming.speedLabel(r.speed):""));
+                shownFrame=in.frame;viewer.presentation=in.presentation;viewer.temporal=x.recipe.temporalEnabled();viewer.setImages(x.ref,x.processed,reset);state.setText("Orijinal "+x.full.getWidth()+"×"+x.full.getHeight()+" • İşlenmiş "+x.processed.getWidth()+"×"+x.processed.getHeight());
+                Recipe r=x.recipe;effective.setText((x.temporalSummary.isEmpty()?"":x.temporalSummary+"\n")+"Kaynak alan "+x.ref.getWidth()+"×"+x.ref.getHeight()+" px • "+(DetailMode.active(r.profiles)?DetailMode.directionLabel(r.profiles)+" ters filtre • "+DetailMode.blurSize(r.profiles)+" px • ":"")+"Etkin: Parlaklık "+r.brightness+" • Kontrast "+r.contrast+" • Gama "+r.gamma+" • Netlik "+r.sharpness+" • Gürültü "+r.noise+(r.speed<1?" • "+PlaybackTiming.speedLabel(r.speed):""));
                 progressLabel.setText(token==revision?"Kare hazır":"Canlı filtre uygulanıyor…");progress.setIndeterminate(token!=revision);if(token==revision)progress.setProgress(100);
             }
             if(!busy&&!videoVisible&&loaded&&token!=revision){ui.removeCallbacks(previewTask);ui.post(previewTask);}
@@ -372,23 +387,28 @@ public final class MainActivity extends Activity {
                     String name=forSave?"export-video":targetMode==2?"comparison-video":targetMode==0?"reference-video":"filtered-video";
                     File output=new File(in.ec.dir,name+".mp4");preparedFiles[cacheSlot]=null;preparedKeys[cacheSlot]="";
                     if(output.exists()&&!output.delete())throw new IOException("Eski önizleme dosyası yenilenemedi.");
-                    List<String> command=engine.transcode(in.ec.source,in.md,r,presentation,targetMode==2,in.ec.indexBin,output,in.ec.diagnostic,(f,l)->report(.08+.78*f,l));
+                    File temporalAudit=new File(in.ec.dir,name+"-temporal.tsv");
+                    List<String> command=r.temporalEnabled()?engine.temporalTranscode(in.ec.source,in.md,r,presentation,targetMode==2,rawBitmap.getWidth(),rawBitmap.getHeight(),in.ec.indexBin,output,in.ec.diagnostic,temporalAudit,(f,l)->report(.08+.78*f,l)):
+                        engine.transcode(in.ec.source,in.md,r,presentation,targetMode==2,in.ec.indexBin,output,in.ec.diagnostic,(f,l)->report(.08+.78*f,l));
                     int decodedFrames=engine.verifyOutput(output,in.total,new File(in.ec.dir,name+"-metadata.json"),in.ec.diagnostic,(f,l)->report(.9,l));
-                    in.ec.append(targetMode==2?"MP4_COMPARISON_PREPARED":targetMode==0?"MP4_REFERENCE_PREPARED":"MP4_PREPARED",new JSONObject().put("recipe",r.json()).put("presentation_mask_applied",presentation).put("analysis_frame_zero_based",in.frame).put("ffmpeg_command",new JSONArray(command)).put("decoded_frames",decodedFrames));
+                    JSONObject details=new JSONObject().put("recipe",r.json()).put("presentation_mask_applied",presentation).put("analysis_frame_zero_based",in.frame).put("ffmpeg_command",new JSONArray(command)).put("decoded_frames",decodedFrames);
+                    if(r.temporalEnabled())details.put("temporal_log",temporalAudit.getName()).put("temporal_log_digest",EvidenceCase.digest(temporalAudit,engine,null));
+                    in.ec.append(targetMode==2?"MP4_COMPARISON_PREPARED":targetMode==0?"MP4_REFERENCE_PREPARED":"MP4_PREPARED",details);
                     preparedFiles[cacheSlot]=output;preparedKeys[cacheSlot]=key;
             }
-            File file=preparedFiles[cacheSlot];postUi(()->{
+            File file=preparedFiles[cacheSlot];final boolean multiApplied=r.temporalEnabled();postUi(()->{
                 finish(targetMode==2?"Karşılaştırma hazır":targetMode==0?"Orijinal MP4 hazır":"Filtreli MP4 hazır");
                 if(forSave){requestPreview(false,true);pendingSave=file;Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("video/mp4");intent.putExtra(Intent.EXTRA_TITLE,presentation?"Net-Goruntu-Sunum-Maskeli.mp4":"Net-Goruntu-Islenmis.mp4");startActivityForResult(intent,SAVE);}
-                else showPlayback(file,targetMode,resumeMs,false);
+                else showPlayback(file,targetMode,resumeMs,false,multiApplied);
             });
         }catch(Exception|OutOfMemoryError e){postUi(()->fail(e instanceof Exception?(Exception)e:new IOException("Cihaz bellek sınırı aşıldı.")));}});
     }
-    void showPlayback(File file,int mode,int resumeMs,boolean direct){
+    void showPlayback(File file,int mode,int resumeMs,boolean direct){showPlayback(file,mode,resumeMs,direct,false);}
+    void showPlayback(File file,int mode,int resumeMs,boolean direct,boolean multiApplied){
         if(!file.isFile()){updatePlayColor(false);Toast.makeText(this,"Video bulunamadı.",Toast.LENGTH_SHORT).show();return;}
         setViewMode(mode);viewer.setVisibility(View.INVISIBLE);returnFrame.setVisibility(View.VISIBLE);playbackLabels.setVisibility(View.VISIBLE);
         videoVisible=true;videoMode=mode;playingDirect=direct;playRequested=true;refreshPlayAppearance();
-        playbackLeft.setText(mode==1?(maskPresentation?"SUNUM / MASKELİ":"İŞLENMİŞ"):"ORİJİNAL");playbackRight.setText(maskPresentation?"SUNUM / MASKELİ":"İŞLENMİŞ");playbackRight.setVisibility(mode==2?View.VISIBLE:View.GONE);
+        playbackLeft.setText(mode==1?(maskPresentation?"SUNUM / MASKELİ":multiApplied?"ÇOK KARE":"İŞLENMİŞ"):"ORİJİNAL");playbackRight.setText(maskPresentation?"SUNUM / MASKELİ":multiApplied?"ÇOK KARE":"İŞLENMİŞ");playbackRight.setVisibility(mode==2?View.VISIBLE:View.GONE);
         position.setText((mode==2?"Orijinal + İşlenmiş":mode==0?"Orijinal video":"Filtreli video")+(resumeMs>0?" • Oynatılıyor":" • Baştan oynatılıyor"));
         playback.open(file,mode,resumeMs,viewer.viewport());
     }

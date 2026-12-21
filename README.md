@@ -1,6 +1,14 @@
-# Net Görüntü – Video Çözümleyici 2.8.0
+# Net Görüntü – Video Çözümleyici 2.9.0
 
 Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır; internet izni yoktur.
+
+## 2.9.0 çok kareli, hareket uyumlu çözümleme
+- **Çok kare (5)** ayrı bir seçilebilir profil: merkez kare, önceki ve sonraki en fazla iki kaynak kareyle işlenir; Netlik, Plaka, Yazı ve diğer filtreler birlikte seçilebilir.
+- Kaynak çözünürlükte hareket uyumlu bölgesel blok eşleme, yarım piksel hizalama, belirsiz eşleşme/reverse tutarlılık ve örnek farkı kontrolleri. Yeterli eşleşme yoksa merkez korunur. İki bağımsız hizalanmış kaynak aynı daha net örneği desteklerse ve kontrollü bulanıklık modeli merkezle uyumluysa ayrıntı aktarımı yapılır; üretici AI ve karakter tahmini yoktur.
+- Seçili alan varsa yalnız o bölgenin luma örnekleri birleştirilir; renk kanalları ve dış bölge merkez kareden alınır. Tam görüntü de desteklenir. Kaynağın geçici çözümlemesi I420 sınırlı aralık kullanır; kaynak dosya değişmez. Bu, gerçek 2× sensör çözünürlüğü üretme garantisi değildir.
+- Kare önizleme, karşılaştırmalı oynatma ve MP4 dışa aktarma aynı çok kareli motoru kullanır. Sadece en fazla beş kaynak kare ve bir sonuç tamponu tutulur; geçici sıkıştırılmamış Matroska akışı Java ile FFmpeg arasında borudan aktarılır. Kaynak PTS 100 µs hassasiyetle taşınır; eksik/ters zaman damgaları işaretlenir. Ses kaynaktan alınır, kare sayısı doğrulanır.
+- İşlem günlüğü her merkez karenin kaynak penceresini, kabul edilen bölgeleri, değişen luma örneklerini ve zaman bilgilerini kaydeder. Taramalı kaynak veya Deinterlace açık ise tek kareye dönüş açıkça belirtilir. Bellek sınırı aşıldığında hata bildirilir.
+- Test: hareketli ve gürültülü sentetik hedef, bulanık merkez ve daha temiz komşular, sahne kesmesi, düz alan, değişmeyen kaynak/ROI/renk kanalları, VFR MP4, iki panelli MP4 ve yavaşlatma. Gerçek kamerada plaka okunabilirliği ayrıca doğrulanmalıdır.
 
 ## 2.8.0 siyah alan düzeltmesi ve güvenli netlik
 - FFmpeg 8 yönlü sütun işleminin dar alan ve dilim sınırı sorunu, aynı katsayıların merkez satır/sütuna yerleştirildiği kare konvolüsyonla önlenir. Önizleme, karşılaştırma ve dışa aktarma tek filtre iş parçacığı kullanır.
