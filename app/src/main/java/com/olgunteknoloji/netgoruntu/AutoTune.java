@@ -36,17 +36,17 @@ final class AutoTune {
         if((flags&AUTO)!=0){
             b=bound((115-st.mean)*.28,-20,24);g=bound((120-st.mean)*.45,-22,38);
             c=bound((155-(st.p95-st.p05))*.24,0,28);
-            n=bound(st.noise*4.5,0,32);s=bound(48-st.edge*1.05-st.noise*.55,8,48);
+            n=bound(st.noise*4.5,0,32);s=bound(68-st.edge*.92-st.noise*1.15,12,66);
             norm|=(st.p95-st.p05)<90&&st.p95-st.p05>18;
         }
         if((flags&AUTO)==0&&(flags&(DETAIL|PLATE|PERSON|VEHICLE))!=0){
             b=bound((115-st.mean)*.18,-12,16);g=bound((120-st.mean)*.3,-15,26);
             c=bound((145-(st.p95-st.p05))*.15,0,18);n=bound(st.noise*3.5,0,28);
         }
-        if((flags&DETAIL)!=0){s=Math.max(s,58);n=Math.max(n,10);}
-        if((flags&PLATE)!=0){c=Math.max(c,24);s=Math.max(s,70);n=Math.max(n,14);g=Math.max(g,5);}
-        if((flags&PERSON)!=0){s=Math.max(s,32);n=Math.max(n,22);g=Math.max(g,15);c=Math.max(c,8);}
-        if((flags&VEHICLE)!=0){s=Math.max(s,51);c=Math.max(c,20);n=Math.max(n,13);}
+        if((flags&DETAIL)!=0){s=Math.max(s,bound(84-st.noise*.65,62,84));n=Math.max(n,10);}
+        if((flags&PLATE)!=0){c=Math.max(c,24);s=Math.max(s,bound(94-st.noise*.65,72,94));n=Math.max(n,14);g=Math.max(g,5);}
+        if((flags&PERSON)!=0){s=Math.max(s,bound(54-st.noise*.6,36,54));n=Math.max(n,22);g=Math.max(g,15);c=Math.max(c,8);}
+        if((flags&VEHICLE)!=0){s=Math.max(s,bound(77-st.noise*.65,53,77));c=Math.max(c,20);n=Math.max(n,13);}
         if((flags&NIGHT)!=0){b=Math.max(b,18);g=Math.max(g,34);n=Math.max(n,24);}
         if((flags&CONTRAST)!=0)c=Math.max(c,30);
         if((flags&DENOISE)!=0)n=Math.max(n,43);

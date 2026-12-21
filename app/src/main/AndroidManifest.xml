@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.olgunteknoloji.netgoruntu">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34" />
     <application android:theme="@style/AppTheme" android:label="Net Görüntü – Video Çözümleyici" android:icon="@drawable/ic_app" android:allowBackup="false" android:extractNativeLibs="true" android:supportsRtl="true">
-        <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
+        <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
     </application>

@@ -5,10 +5,11 @@ D="$(mktemp -d)"; trap 'rm -rf "$D"' EXIT
 SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/tmp/netg-sdk}}"
 JAR="$SDK/platforms/android-35/android.jar"
 SRC=app/src/main/java/com/olgunteknoloji/netgoruntu/Recipe.java
+VIEW=app/src/main/java/com/olgunteknoloji/netgoruntu/Viewport.java
 TEST=tests/com/olgunteknoloji/netgoruntu/ComparisonRecipeTest.java
 mkdir -p "$D/classes"
-if command -v javac >/dev/null; then javac -cp "$JAR" -d "$D/classes" tests/android/graphics/RectF.java "$SRC" "$TEST"
-else java -jar "${ECJ_JAR:?Set ECJ_JAR for host test}" -1.8 -cp "$JAR" -d "$D/classes" tests/android/graphics/RectF.java "$SRC" "$TEST"; fi
+if command -v javac >/dev/null; then javac -cp "$JAR" -d "$D/classes" tests/android/graphics/RectF.java "$SRC" "$VIEW" "$TEST"
+else java -jar "${ECJ_JAR:?Set ECJ_JAR for host test}" -1.8 -cp "$JAR" -d "$D/classes" tests/android/graphics/RectF.java "$SRC" "$VIEW" "$TEST"; fi
 FFMPEG="${FFMPEG:-ffmpeg}"; FFPROBE="${FFPROBE:-ffprobe}"
 "$FFMPEG" -v error -y -f lavfi -i testsrc2=size=320x240:rate=10 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 2 -c:v libx264 -pix_fmt yuv420p -c:a aac "$D/source.mp4"
 source_hash="$(sha256sum "$D/source.mp4" | cut -d' ' -f1)"
@@ -43,4 +44,9 @@ graph="$(java -cp "$D/classes:$JAR" com.olgunteknoloji.netgoruntu.ComparisonReci
 "$FFMPEG" -v error -y -filter_complex_threads 2 -i "$D/source.mp4" -filter_complex "$graph" -map '[comparison]' -fps_mode passthrough -c:v libx264 -bf 0 -preset veryfast -crf 18 -pix_fmt yuv420p -threads 3 -an -use_editlist 0 -movflags +faststart "$D/silent.mp4"
 "$FFPROBE" -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames -of csv=p=0 "$D/silent.mp4" | grep -qx 20
 echo "PASS silent comparison: all 20 frames."
+# Save the actual zoomed/panned visible region as a single processed clip.
+graph="$(java -cp "$D/classes:$JAR" com.olgunteknoloji.netgoruntu.ComparisonRecipeTest zoom)"
+"$FFMPEG" -v error -y -i "$D/source.mp4" -vf "$graph" -map 0:v:0 -an -fps_mode passthrough -c:v libx264 -bf 0 -preset veryfast -crf 16 -pix_fmt yuv420p -use_editlist 0 -movflags +faststart "$D/zoom.mp4"
+"$FFPROBE" -v error -select_streams v:0 -count_frames -show_entries stream=width,height,nb_read_frames -of csv=p=0 "$D/zoom.mp4" | grep -qx '160,120,20'
+echo "PASS: normalized zoom is preserved on orientation-size change; zoomed export crops the selected 160x120 region and retains 20 frames."
 [[ "$(sha256sum "$D/source.mp4" | cut -d' ' -f1)" == "$source_hash" ]]

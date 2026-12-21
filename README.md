@@ -1,10 +1,10 @@
-# Net Görüntü – Video Çözümleyici 2.3.0
+# Net Görüntü – Video Çözümleyici 2.4.0
 
 Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır; internet izni yoktur.
 
-## 2.3.0 oynatma ve karşılaştırma
+## 2.4.0 yakınlaştırmalı oynatma ve tam ekran
 
-Karşılaştırma modu artık hem durağan karede hem video oynatmada orijinal referansı solda ve seçilen filtrelerle işlenmiş görüntüyü sağda yan yana gösterir. Tek kaynak akışı bölünerek ortak zaman çizelgesinde tek geçici MP4 oluşturulur. Oynat seçili görünümde baştan başlar; oynatma sırasında mod değiştirilirse yeni görünüm hazırlanır ve mümkün olduğunca mevcut zamandan devam eder. Kaydet kırmızı renktedir ve karşılaştırma görünümünden bağımsız olarak yalnızca işlenmiş MP4'ü kaydeder. Karşılaştırma önizlemesi her panel için en fazla 960×1080 boyuta uyarlanır; dışa aktarılan işlenmiş video bu sınıra tabi değildir. Orijinal referans ile işlenmiş görüntü aynı seçili geometri ve hızda eşleştirilir. Kare sayısı ve H.264 doğrulaması korunur.
+Oynatma sırasında **Oynat** düğmesi belirgin yeşildir. Karedeki yakınlaştırma ve konum video oynatımına aktarılır; iki parmakla yakınlaştırma, sürükleme, Uzaklaştır - / Yakınlaştır + / Sığdır düğmeleri oynatıcıyı durdurmadan kullanılabilir. Karşılaştırmada tek birleşik zaman çizelgesindeki iki görüntüye aynı kaynak koordinatlarında yakınlaştırma uygulanır. Oynatma görüntüsüne çift dokunma yatay, sürükleyerek incelenebilen tam ekranı açıp kapatır; Geri tuşu da tam ekrandan çıkar. Oynatma bitince normal kare incelemeye dönülür. Netlik ve plaka/araç profillerinde parazite duyarlı iki ölçekli kenar iyileştirmesi, azaltılmış zamansal yumuşatma ve daha yüksek kaliteli H.264 kodlama kullanılır. Bunlar var olan detayları belirginleştirir, gerçek kayıtta bulunmayan ayrıntıları üretmez. Uyumlu H.264/MP4 orijinal kaynak doğrudan oynatılabilir; diğer kaynaklar veya desteklenmeyen doğrudan oynatma yerel uyumlu MP4'e dönüştürülür. Büyük çözünürlüklerde tekli oynatma önizlemesi en fazla 1920×1080, karşılaştırmanın her paneli en fazla 960×1080 ile sınırlıdır. Kaydet, en güncel filtreleri tam kaynak boyutunda işler; yakınlaştırılmışsa görünen alanı kırpma veya tüm işlenmiş görüntüyü kaydetme seçimi sunar. Kare sayısı ve kaynak bütünlüğü doğrulanır.
 
 ## Kullanım
 

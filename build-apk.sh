@@ -10,7 +10,7 @@ rm -rf build/classes build/dex build/gen build/native
 mkdir -p build/classes build/dex build/gen build/native/lib build/native/assets/licenses
 rm -f build/classes.zip build/unsigned.apk build/aligned.apk build/resources.zip
 "$TOOLS/aapt2" compile --dir app/src/main/res -o build/resources.zip
-"$TOOLS/aapt2" link -I "$JAR" --manifest app/src/main/AndroidManifest.xml --java build/gen --version-code 6 --version-name 2.3.0 -o build/unsigned.apk build/resources.zip
+"$TOOLS/aapt2" link -I "$JAR" --manifest app/src/main/AndroidManifest.xml --java build/gen --version-code 7 --version-name 2.4.0 -o build/unsigned.apk build/resources.zip
 if command -v javac >/dev/null; then
   javac -encoding UTF-8 -source 8 -target 8 -classpath "$JAR" -d build/classes $(find app/src/main/java build/gen -name '*.java')
 else
