@@ -1,7 +1,13 @@
-# Net Görüntü – Video Çözümleyici 3.0.0
+# Net Görüntü – Video Çözümleyici 3.1.0
 
 Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır; internet izni yoktur.
 
+## 3.1.0 alt piksel rekonstrüksiyonu
+- Plaka veya Yazı + Çok kare seçiliyken çift boyutlu luma çözümleme, çift eksen seçimini korur. 5 kaynak kare, doğrulanmış hareket eşlemesi ve çeyrek-piksel inceltme; en az iki komşuda fraksiyonel faz farkı ve yeterli kaynak örneği aranır.
+- Kaynak piksel ayak izi ve küçük yönlü optik PSF ile ileri tahmin / geri izdüşüm; sınırlandırılmış yerel parlaklık aralığı ve düzenlileştirme. Eşleşme yetersiz bölgeler yalnız interpolasyonla büyütülür. Renk kanalları merkez kaynaktan büyütülür. Üretici AI / OCR / plaka karakter tahmini yoktur.
+- 2× çıktı 500.000 kaynak piksele kadar, çift boyutlu düşük çözünürlüklü kayıtlarda etkin; daha büyük/tek boyutlu kaynaklar normal çok kare modunu kullanır. 2× çıktı gerçek optik çözünürlük veya okunabilirlik garantisi değildir; işlem süresi artabilir. Kare görünümü ve MP4 aynı motoru kullanır; karşılaştırmalı MP4 referans tarafını yalnız geometrik olarak büyütür.
+- İşlem günlüğünde alt piksel bölge ve yatay/dikey faz sayıları. Uygulama ilerleme yüzdesi kalite puanı değildir.
+ 
 ## 3.0.0 karşılaştırma ve plaka alanı
 - Deinterlace, çok kareli işlemeyi engellemez: seçiliyse komşu kaynak kareler hizalamadan önce BWDIF ile düzeltilir; progressive kareler değişmeden geçer. Karşılaştırmanın referans tarafı bağımsız orijinal çözümden alınır.
 - Geniş/dar plaka kırpımlarında daha fazla ekran alanı sağlayan üst-alt durağan karşılaştırma; piksel görünümü ile interpolasyonsuz yakınlaştırma. Önizlemede kaynak alan, katkıda bulunan kare sayısı ve yaklaşık ortalama mutlak luma farkı gösterilir (kalite/okunabilirlik puanı değildir).

@@ -4,9 +4,10 @@ cd "$(dirname "$0")/.."
 D="$(mktemp -d)"; trap 'rm -rf "$D"' EXIT
 SRC=app/src/main/java/com/olgunteknoloji/netgoruntu
 mkdir -p "$D/classes"
-SOURCES=(tests/android/graphics/RectF.java tests/host-stubs/org/json/*.java tests/temporal-stubs/android/content/Context.java tests/temporal-stubs/android/content/pm/ApplicationInfo.java tests/temporal-stubs/com/olgunteknoloji/netgoruntu/EvidenceCase.java "$SRC/TemporalFusion.java" "$SRC/TemporalMatroska.java" "$SRC/Recipe.java" "$SRC/DetailMode.java" "$SRC/PlaybackTiming.java" "$SRC/FfEngine.java" tests/com/olgunteknoloji/netgoruntu/TemporalTest.java)
+SOURCES=(tests/android/graphics/RectF.java tests/host-stubs/org/json/*.java tests/temporal-stubs/android/content/Context.java tests/temporal-stubs/android/content/pm/ApplicationInfo.java tests/temporal-stubs/com/olgunteknoloji/netgoruntu/EvidenceCase.java "$SRC/TemporalFusion.java" "$SRC/SuperResolution.java" "$SRC/TemporalMatroska.java" "$SRC/Recipe.java" "$SRC/DetailMode.java" "$SRC/PlaybackTiming.java" "$SRC/FfEngine.java" tests/com/olgunteknoloji/netgoruntu/TemporalTest.java tests/com/olgunteknoloji/netgoruntu/SRTest.java)
 if command -v javac >/dev/null; then javac -d "$D/classes" "${SOURCES[@]}"
 else java -m jdk.compiler/com.sun.tools.javac.Main -d "$D/classes" "${SOURCES[@]}"; fi
+java -cp "$D/classes" com.olgunteknoloji.netgoruntu.SRTest
 FF="$(command -v "${FFMPEG:-ffmpeg}")"; FP="$(command -v "${FFPROBE:-ffprobe}")"
 if ! java -cp "$D/classes" com.olgunteknoloji.netgoruntu.TemporalTest "$D" "$FF" "$FP"; then cat "$D/engine.log" 2>/dev/null || true; exit 1; fi
 source_hash="$(sha256sum "$D/source.mkv" | cut -d' ' -f1)"
@@ -20,10 +21,10 @@ def probe(p):
     return json.loads(subprocess.check_output([fp,'-v','error','-select_streams','v:0','-show_frames','-show_streams','-of','json',str(p)]))
 src=probe(d/'source.mkv'); ts=[float(f['pts_time']) for f in src['frames']]
 assert len(ts)==12
-for name in ['processed','compare','slow','audio','deint']:
+for name in ['processed','compare','slow','audio','deint','sr','srcompare']:
     p=probe(d/(name+'.mp4')); frames=p['frames']; v=p['streams'][0]
     assert len(frames)==12 and v['codec_name']=='h264', (name,len(frames))
-    assert (v['width'],v['height'])==((140,44) if name in ("compare","deint") else (70,44)),(name,v['width'],v['height'])
+    assert (v['width'],v['height'])==((280,88) if name=="srcompare" else (140,88) if name=="sr" else (140,44) if name in ("compare","deint") else (70,44)),(name,v['width'],v['height'])
     desired=[i*.1 for i in range(12)] if name=='slow' else ts
     actual=[float(f['pts_time']) for f in frames]
     assert max(abs(a-b) for a,b in zip(actual,desired))<.001,(name,actual,desired)

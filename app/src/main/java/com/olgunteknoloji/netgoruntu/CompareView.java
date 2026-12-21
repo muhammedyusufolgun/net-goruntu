@@ -6,7 +6,7 @@ import android.view.*;
 
 final class CompareView extends View {
     interface Listener { void region(RectF region); void zoomChanged(float zoom); }
-    Bitmap original, enhanced; int mode=1; float zoom=1,panX=0,panY=0; boolean selecting=false,presentation=false,temporal=false,pixelMode=false; float startX,startY,lastX,lastY; RectF drag; Listener listener;
+    Bitmap original, enhanced; int mode=1; float zoom=1,panX=0,panY=0; boolean selecting=false,presentation=false,temporal=false,superSample=false,pixelMode=false; float startX,startY,lastX,lastY; RectF drag; Listener listener;
     final Paint image=new Paint(Paint.FILTER_BITMAP_FLAG), overlay=new Paint(Paint.ANTI_ALIAS_FLAG); final ScaleGestureDetector scale;
     CompareView(Context c){super(c);setBackgroundColor(Color.rgb(14,29,48));scale=new ScaleGestureDetector(c,new ScaleGestureDetector.SimpleOnScaleGestureListener(){public boolean onScale(ScaleGestureDetector d){if(!selecting){setZoom(zoom*d.getScaleFactor());return true;}return false;}});scale.setQuickScaleEnabled(false);setContentDescription("Video karesi. İki parmakla yakınlaştırma, sürükleyerek kaydırma.");}
     void setImages(Bitmap a,Bitmap b,boolean reset){original=a;enhanced=b;if(reset)resetZoom();invalidate();}
@@ -28,7 +28,7 @@ final class CompareView extends View {
     RectF visibleRegion(){if(original==null)return null;float[] a=viewport().layout(paneWidth(),paneHeight(),original.getWidth(),original.getHeight()).visible();return new RectF(a[0],a[1],a[2],a[3]);}
     void tag(Canvas c,String text,float x,float y){overlay.setTextSize(12*getResources().getDisplayMetrics().scaledDensity);overlay.setColor(0xbb10233a);float den=getResources().getDisplayMetrics().density;float w=overlay.measureText(text)+16*den;float height=overlay.getTextSize()+12*den;c.drawRoundRect(new RectF(x,y+6*den,x+w,y+6*den+height),6*den,6*den,overlay);overlay.setColor(Color.WHITE);c.drawText(text,x+8*den,y+height,overlay);}
     @Override protected void onDraw(Canvas c){super.onDraw(c);if(original==null){overlay.setColor(0xffa9c5e0);overlay.setTextAlign(Paint.Align.CENTER);overlay.setTextSize(15*getResources().getDisplayMetrics().scaledDensity);c.drawText("İncelemek için video açın",getWidth()/2f,getHeight()/2f,overlay);overlay.setTextAlign(Paint.Align.LEFT);return;}RectF r=imageRect();Bitmap b=enhanced==null?original:enhanced;
-        String processedTag=presentation?"MASKELİ":temporal?"ÇOK KARE":"İŞLENMİŞ";
+        String processedTag=presentation?"MASKELİ":superSample?"2× ÇOK KARE":temporal?"ÇOK KARE":"İŞLENMİŞ";
         if(mode==2){
             boolean vertical=stacked();float w=paneWidth(),h=paneHeight(),x=vertical?0:w,y=vertical?h:0;
             c.save();c.clipRect(0,0,w,h);c.drawBitmap(original,null,imageRect(0,0,w,h),image);c.restore();

@@ -247,7 +247,7 @@ public final class MainActivity extends Activity {
     }
     static Bitmap bitmap(File f)throws IOException{Bitmap b=BitmapFactory.decodeFile(f.getAbsolutePath());if(b==null)throw new IOException("PNG çözümü başarısız.");return b;}
     static Bitmap reference(Bitmap source,Recipe r){
-        Bitmap b=source;if(r.crop!=null&&b.getWidth()>=2&&b.getHeight()>=2){RectF q=r.crop;int w=b.getWidth(),h=b.getHeight();int x=Math.max(0,Math.min(w-2,(int)(q.left*w/2)*2)),y=Math.max(0,Math.min(h-2,(int)(q.top*h/2)*2));int cw=Math.min(w-x,Math.max(2,(int)(q.width()*w/2)*2)),ch=Math.min(h-y,Math.max(2,(int)(q.height()*h/2)*2));b=Bitmap.createBitmap(b,x,y,cw,ch);}
+        Bitmap b=source;if(r.crop!=null&&b.getWidth()>=2&&b.getHeight()>=2){RectF q=r.crop;int w=b.getWidth(),h=b.getHeight();int x=Math.max(0,Math.min(w-2,Recipe.evenFloor(q.left,w))),y=Math.max(0,Math.min(h-2,Recipe.evenFloor(q.top,h)));int cw=Math.min(w-x,Math.max(2,Recipe.evenFloor(q.width(),w))),ch=Math.min(h-y,Math.max(2,Recipe.evenFloor(q.height(),h)));b=Bitmap.createBitmap(b,x,y,cw,ch);}
         if(r.rotation!=0){Matrix m=new Matrix();m.postRotate(r.rotation);b=Bitmap.createBitmap(b,0,0,b.getWidth(),b.getHeight(),m,true);}return b;
     }
     void ensureRaw(Input in,FfEngine e)throws Exception{
@@ -260,7 +260,10 @@ public final class MainActivity extends Activity {
     Recipe resolve(Input in,FfEngine e)throws Exception{
         ensureRaw(in,e);AutoTune.Stats st=(in.flags&(AutoTune.AUTO|AutoTune.DETAIL|AutoTune.PLATE|AutoTune.PERSON|AutoTune.VEHICLE|AutoTune.TEXT|AutoTune.HORIZONTAL|AutoTune.VERTICAL))!=0?AutoTune.analyze(rawBitmap,in.crop):AutoTune.NEUTRAL;
         AutoTune.Values v=AutoTune.combine(st,in.flags,in.b,in.c,in.g,in.s,in.n);
-        return new Recipe(v.b,v.c,v.g,v.s,v.n,v.gray,v.norm,v.deint||(((in.flags&(AutoTune.AUTO|TemporalFusion.FLAG))!=0)&&in.md.interlaced),in.rot,in.crop,in.masks,0,Math.max(0,in.total-1),false,in.speed,AutoTune.resolveProfiles(st,in.flags)).withTiming(in.speed,in.frameRate);
+        int resolved=AutoTune.resolveProfiles(st,in.flags);
+        if((resolved&TemporalFusion.FLAG)!=0&&DetailMode.textual(resolved)&&SuperResolution.supported(rawBitmap.getWidth(),rawBitmap.getHeight()))resolved|=SuperResolution.FLAG;
+        Recipe result=new Recipe(v.b,v.c,v.g,v.s,v.n,v.gray,v.norm,v.deint||(((in.flags&(AutoTune.AUTO|TemporalFusion.FLAG))!=0)&&in.md.interlaced),in.rot,in.crop,in.masks,0,Math.max(0,in.total-1),false,in.speed,resolved).withTiming(in.speed,in.frameRate);
+        return result.superEnabled()?result.alignCrop(rawBitmap.getWidth(),rawBitmap.getHeight()):result;
     }
     static double pixelDifference(Bitmap a,Bitmap b){
         int w=a.getWidth(),h=a.getHeight();
@@ -282,14 +285,14 @@ public final class MainActivity extends Activity {
         Preview x=new Preview();x.full=rawBitmap;x.ref=reference(rawBitmap,r);x.recipe=r;
         String graph=r.graph(in.presentation,false,false);File result=new File(in.ec.dir,"live-processed.png");
         if(r.temporalEnabled()){
-            int w=rawBitmap.getWidth(),h=rawBitmap.getHeight();String key=in.frame+"|deint="+r.deinterlace+"|"+(r.crop==null?"full":Recipe.rectJson(r.crop).toString());
+            int w=rawBitmap.getWidth(),h=rawBitmap.getHeight();String key=in.frame+"|deint="+r.deinterlace+"|sr="+r.superEnabled()+"|"+(r.superEnabled()?r.sharpness+"|"+r.noise+"|"+r.profiles:"")+"|"+(r.crop==null?"full":Recipe.rectJson(r.crop).toString());
             if(temporalOwner!=in.ec||!key.equals(temporalKey)||temporalRaw==null||!temporalRaw.isFile()){
                 temporalOwner=null;temporalKey="";temporalRaw=new File(in.ec.dir,"live-temporal.yuv");
                 temporalSummary=previewEngine.temporalFrame(in.ec.source,in.md,r,in.frame,in.total,w,h,temporalRaw,in.ec.diagnostic);
                 temporalOwner=in.ec;temporalKey=key;
                 in.ec.append("TEMPORAL_FRAME_RECONSTRUCTED",new JSONObject().put("center_frame_zero_based",in.frame).put("first_candidate",Math.max(0,in.frame-TemporalFusion.RADIUS)).put("last_candidate",Math.min(in.total-1,in.frame+TemporalFusion.RADIUS)).put("result",temporalSummary).put("recipe",r.json()));
             }
-            previewEngine.temporalPreview(temporalRaw,w,h,graph,result,in.ec.diagnostic);x.processed=bitmap(result);x.temporalSummary="Çok kare: "+temporalSummary;
+            previewEngine.temporalPreview(temporalRaw,w*r.sampleScale(),h*r.sampleScale(),graph,result,in.ec.diagnostic);x.processed=bitmap(result);x.temporalSummary="Çok kare: "+temporalSummary;
         }else{
             
             if("null".equals(graph)&&!r.deinterlace)x.processed=rawBitmap;
@@ -310,9 +313,10 @@ public final class MainActivity extends Activity {
                 shownFrame=in.frame;
                 String size=x.ref.getWidth()+"×"+x.ref.getHeight()+" px";
                 String count=x.temporalSummary.isEmpty()?"Tek kare":x.temporalSummary.substring("Çok kare: ".length()).split(" ")[0]+" kaynak kare";
-                comparisonInfo.setText(size+" • "+count+(x.pixelDiff>=0?" • Piksel farkı "+String.format(Locale.US,"%.1f",x.pixelDiff).replace('.',',')+"/255":"")+(x.ref.getWidth()<64||x.ref.getHeight()<20?"\nKüçük kaynak alanı; karakterler doğrulanamayabilir.":""));
-                comparisonInfo.setVisibility(View.VISIBLE);viewer.presentation=in.presentation;viewer.temporal=x.recipe.temporalEnabled();viewer.setImages(x.ref,x.processed,reset);state.setText("Orijinal "+x.full.getWidth()+"×"+x.full.getHeight()+" • İşlenmiş "+x.processed.getWidth()+"×"+x.processed.getHeight());
-                Recipe r=x.recipe;effective.setText((x.temporalSummary.isEmpty()?"":x.temporalSummary+"\n")+"Kaynak alan "+x.ref.getWidth()+"×"+x.ref.getHeight()+" px • "+(DetailMode.active(r.profiles)?DetailMode.directionLabel(r.profiles)+" ters filtre • "+DetailMode.blurSize(r.profiles)+" px • ":"")+"Etkin: Parlaklık "+r.brightness+" • Kontrast "+r.contrast+" • Gama "+r.gamma+" • Netlik "+r.sharpness+" • Gürültü "+r.noise+(r.speed<1?" • "+PlaybackTiming.speedLabel(r.speed):""));
+                int srStatus=x.temporalSummary.indexOf("2×: ");
+                comparisonInfo.setText(size+(x.recipe.superEnabled()?" → "+x.processed.getWidth()+"×"+x.processed.getHeight()+" örnekleme":"")+" • "+count+(x.pixelDiff>=0?" • Piksel farkı "+String.format(Locale.US,"%.1f",x.pixelDiff).replace('.',',')+"/255":"")+(srStatus>=0?"\n"+x.temporalSummary.substring(srStatus):x.ref.getWidth()<64||x.ref.getHeight()<20?"\nKüçük kaynak alanı; karakterler doğrulanamayabilir.":""));
+                comparisonInfo.setVisibility(View.VISIBLE);viewer.presentation=in.presentation;viewer.temporal=x.recipe.temporalEnabled();viewer.superSample=x.recipe.superEnabled();viewer.setImages(x.ref,x.processed,reset);state.setText("Orijinal "+x.full.getWidth()+"×"+x.full.getHeight()+" • İşlenmiş "+x.processed.getWidth()+"×"+x.processed.getHeight());
+                Recipe r=x.recipe;effective.setText((x.temporalSummary.isEmpty()?"":x.temporalSummary+"\n")+"Kaynak alan "+x.ref.getWidth()+"×"+x.ref.getHeight()+" px • "+(r.superEnabled()?"2× alt piksel çözümleme • ":DetailMode.active(r.profiles)?DetailMode.directionLabel(r.profiles)+" ters filtre • "+DetailMode.blurSize(r.profiles)+" px • ":"")+"Etkin: Parlaklık "+r.brightness+" • Kontrast "+r.contrast+" • Gama "+r.gamma+" • Netlik "+r.sharpness+" • Gürültü "+r.noise+(r.speed<1?" • "+PlaybackTiming.speedLabel(r.speed):""));
                 progressLabel.setText(token==revision?"Kare hazır":"Canlı filtre uygulanıyor…");progress.setIndeterminate(token!=revision);if(token==revision)progress.setProgress(100);
             }
             if(!busy&&!videoVisible&&loaded&&token!=revision){ui.removeCallbacks(previewTask);ui.post(previewTask);}

@@ -41,7 +41,7 @@ final class AutoTune {
     static int resolveProfiles(Stats st,int flags){
         if(!DetailMode.active(flags))return flags;
         int direction=flags&(HORIZONTAL|VERTICAL);
-        if(direction==0||direction==(HORIZONTAL|VERTICAL)){
+        if(direction==0){
             if(st.spreadX-st.spreadY>.055)flags|=DetailMode.MODEL_X;
             else if(st.spreadY-st.spreadX>.055)flags|=DetailMode.MODEL_Y;
         }

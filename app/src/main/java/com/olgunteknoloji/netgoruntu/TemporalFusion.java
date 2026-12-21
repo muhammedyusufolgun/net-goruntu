@@ -24,10 +24,11 @@ final class TemporalFusion {
         static Area full(int w,int h){return new Area(0,0,w,h);}
     }
     static final class Result {
-        final byte[] pixels;final int[] accepted;final int totalTiles;final long changed;
-        Result(byte[] pixels,int[] accepted,int tiles,long changed){this.pixels=pixels;this.accepted=accepted;totalTiles=tiles;this.changed=changed;}
+        final byte[] pixels;final int[] accepted;final int totalTiles;final long changed;final int srTiles,srX,srY,scale;
+        Result(byte[] pixels,int[] accepted,int tiles,long changed){this(pixels,accepted,tiles,changed,0,0,0,1);}
+        Result(byte[] pixels,int[] accepted,int tiles,long changed,int srTiles,int srX,int srY,int scale){this.pixels=pixels;this.accepted=accepted;totalTiles=tiles;this.changed=changed;this.srTiles=srTiles;this.srX=srX;this.srY=srY;this.scale=scale;}
         int used(int center){int n=1;for(int i=0;i<accepted.length;i++)if(i!=center&&accepted[i]>0)n++;return n;}
-        String summary(int center){return used(center)+"/"+accepted.length+" kaynak kare • "+changed+" luma örneği";}
+        String summary(int center){return used(center)+"/"+accepted.length+" kaynak kare • "+changed+" luma örneği"+(scale==2?" • 2×: "+srTiles+" alt piksel bölgesi (↔ "+srX+", ↕ "+srY+")"+(srTiles==0?" • yalnız büyütme":""):"");}
     }
     static final class Match {double x,y,cost,weight;Match(double x,double y,double c,double wt){this.x=x;this.y=y;cost=c;weight=wt;}}
     static int u(byte[] a,int i){return a[i]&255;}

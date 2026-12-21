@@ -95,6 +95,14 @@ public final class TemporalTest {
 
         engine.temporalTranscode(source,meta,r,false,false,W,H,idx,new File(dir,"processed.mp4"),diag,new File(dir,"processed.tsv"),(f,l)->{});
         engine.temporalTranscode(source,meta,r,false,true,W,H,idx,new File(dir,"compare.mp4"),diag,new File(dir,"compare.tsv"),(f,l)->{});
+        Recipe sr=new Recipe(0,0,0,80,0,false,false,false,0,area,Collections.emptyList(),0,N-1,false,1,TemporalFusion.FLAG|SuperResolution.FLAG|DetailMode.PLATE|DetailMode.BLUR7).alignCrop(W,H);
+        require(sr.superEnabled()&&!sr.reference().superEnabled(),"SR reference isolation");
+        String srSummary=engine.temporalFrame(source,meta,sr,5,N,W,H,new File(dir,"sr.yuv"),diag);
+        require(Files.size(new File(dir,"sr.yuv").toPath())==TemporalFusion.size(2*W,2*H)&&srSummary.contains("2×:"),"SR grid size");
+        engine.temporalPreview(new File(dir,"sr.yuv"),2*W,2*H,sr.graph(false,false,false),new File(dir,"sr-preview.png"),diag);
+        engine.temporalTranscode(source,meta,sr,false,false,W,H,idx,new File(dir,"sr.mp4"),diag,new File(dir,"sr.tsv"),(f,l)->{});
+        engine.temporalTranscode(source,meta,sr,false,true,W,H,idx,new File(dir,"srcompare.mp4"),diag,new File(dir,"srcompare.tsv"),(f,l)->{});
+        System.out.println("PASS SR preview, cropped video and independent geometrically enlarged reference.");
         // The source has VFR timestamps. Fixed fps and slow motion are tested independently.
         engine.temporalTranscode(source,meta,r.withTiming(.5,20),false,false,W,H,idx,new File(dir,"slow.mp4"),diag,new File(dir,"slow.tsv"),(f,l)->{});
         System.out.println("PASS Android-shared temporal preview, processed and comparison streaming, retiming.");

@@ -135,8 +135,12 @@ final class FfEngine {
     }
     static TemporalFusion.Area temporalArea(Recipe r,int w,int h){
         if(r.crop==null)return TemporalFusion.Area.full(w,h);
-        int x=Math.max(0,Math.min(w-1,(int)(r.crop.left*w/2)*2)),y=Math.max(0,Math.min(h-1,(int)(r.crop.top*h/2)*2));
-        return new TemporalFusion.Area(x,y,Math.min(w,x+Math.max(2,(int)(r.crop.width()*w/2)*2)),Math.min(h,y+Math.max(2,(int)(r.crop.height()*h/2)*2)));
+        int x=Math.max(0,Math.min(w-1,Recipe.evenFloor(r.crop.left,w))),y=Math.max(0,Math.min(h-1,Recipe.evenFloor(r.crop.top,h)));
+        return new TemporalFusion.Area(x,y,Math.min(w,x+Math.max(2,Recipe.evenFloor(r.crop.width(),w))),Math.min(h,y+Math.max(2,Recipe.evenFloor(r.crop.height(),h))));
+    }
+    TemporalFusion.Result reconstruct(List<byte[]> window,int center,int w,int h,TemporalFusion.Area roi,Recipe r)throws Exception{
+        TemporalFusion.Result fused=TemporalFusion.fuse(window,center,w,h,roi,this::check);
+        return r.superEnabled()?SuperResolution.restore(window,center,w,h,roi,fused,r.sharpness,r.noise,r.profiles,this::check):fused;
     }
     String temporalFrame(File source,Meta meta,Recipe r,int frame,int total,int w,int h,File raw,File diag)throws Exception{
         check();int size=TemporalFusion.size(w,h);
@@ -147,7 +151,7 @@ final class FfEngine {
             List<byte[]> window=new ArrayList<>();
             for(int i=lo;i<=hi;i++){byte[] f=new byte[size];readRaw(input,f);window.add(f);}
             verifyRawEnd(p,input);
-            TemporalFusion.Result result=TemporalFusion.fuse(window,frame-lo,w,h,temporalArea(r,w,h),this::check);
+            TemporalFusion.Result result=reconstruct(window,frame-lo,w,h,temporalArea(r,w,h),r);
             try(FileOutputStream o=new FileOutputStream(raw)){o.write(result.pixels);}
             return result.summary(frame-lo);
         }finally{if(p.isAlive())p.destroyForcibly();running=null;err.join(1000);}
@@ -190,8 +194,8 @@ final class FfEngine {
             encoder=launch(a);auxiliary=encoder;ee=drain(encoder.getErrorStream(),diag,true);eo=drain(encoder.getInputStream(),diag,false);
             try(InputStream input=new BufferedInputStream(decoder.getInputStream(),65536);InputStream refInput=refDecoder==null?null:new BufferedInputStream(refDecoder.getInputStream(),65536);OutputStream output=new BufferedOutputStream(encoder.getOutputStream(),65536);
                 BufferedWriter log=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(audit),StandardCharsets.UTF_8))){
-                log.write("frame\tpts_100us\tpts_fallback\twindow_first\twindow_last\taccepted_tiles_by_window_frame\tchanged_luma\n");
-                TemporalMatroska mux=new TemporalMatroska(output,w,h,comparison?2:1,fps);
+                log.write("frame\tpts_100us\tpts_fallback\twindow_first\twindow_last\taccepted_tiles_by_window_frame\tchanged_luma\tsr_tiles\tsr_phase_x_tiles\tsr_phase_y_tiles\n");
+                TemporalMatroska mux=new TemporalMatroska(output,w*r.sampleScale(),h*r.sampleScale(),comparison?2:1,fps);
                 List<byte[]> window=new ArrayList<>();ArrayDeque<byte[]> pool=new ArrayDeque<>();int base=0,next=0;long prior=-1;
                 TemporalFusion.Area roi=temporalArea(r,w,h);byte[] rawReference=refInput==null?null:new byte[size];
                 for(int i=0;i<total;i++){
@@ -199,13 +203,15 @@ final class FfEngine {
                     while(base<lo){pool.add(window.remove(0));base++;}
                     while(next<=hi){byte[] f=pool.poll();if(f==null)f=new byte[size];readRaw(input,f);window.add(f);next++;}
                     int center=i-base;
-                    TemporalFusion.Result result=TemporalFusion.fuse(window,center,w,h,roi,this::check);
+                    TemporalFusion.Result result=reconstruct(window,center,w,h,roi,r);
                     At at=frameAt(idx,i);boolean fallback=!known||!Double.isFinite(at.pts);
                     long tick=fallback?(prior<0?0:prior+Math.max(1,Math.round(step*TemporalMatroska.TICKS_PER_SECOND))):Math.round((at.pts-first.pts)*TemporalMatroska.TICKS_PER_SECOND);
                     if(tick<=prior||tick<0){tick=prior+Math.max(1,Math.round(step*TemporalMatroska.TICKS_PER_SECOND));fallback=true;}
                     if(refInput!=null)readRaw(refInput,rawReference);
-                    mux.frame(tick,comparison?new byte[][]{rawReference==null?window.get(center):rawReference,result.pixels}:new byte[][]{result.pixels});prior=tick;
-                    log.write(i+"\t"+tick+"\t"+fallback+"\t"+lo+"\t"+hi+"\t"+Arrays.toString(result.accepted)+"\t"+result.changed+"\n");
+                    byte[] original=rawReference==null?window.get(center):rawReference;
+                    if(comparison&&r.superEnabled())original=SuperResolution.upscale(original,w,h);
+                    mux.frame(tick,comparison?new byte[][]{original,result.pixels}:new byte[][]{result.pixels});prior=tick;
+                    log.write(i+"\t"+tick+"\t"+fallback+"\t"+lo+"\t"+hi+"\t"+Arrays.toString(result.accepted)+"\t"+result.changed+"\t"+result.srTiles+"\t"+result.srX+"\t"+result.srY+"\n");
                     progress.update((i+1.0)/total,"Çok kare hizalanıyor • "+(i+1)+"/"+total);
                 }
                 verifyRawEnd(decoder,input);if(refInput!=null)verifyRawEnd(refDecoder,refInput);output.flush();

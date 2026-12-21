@@ -32,6 +32,7 @@ public final class TextPlateRecipeTest {
             android.graphics.Bitmap b=android.graphics.Bitmap.createBitmap(160,80,android.graphics.Bitmap.Config.ARGB_8888);
             b.setPixels(pixel,0,160,0,0,160,80);stats=AutoTune.analyze(b,roi);
         }
+        if(DetailMode.axes(AutoTune.resolveProfiles(new AutoTune.Stats(115,20,220,5,2,1.35,1.90,true),AutoTune.HORIZONTAL|AutoTune.VERTICAL))!=(AutoTune.HORIZONTAL|AutoTune.VERTICAL))throw new AssertionError("both axes must remain selected");
         AutoTune.Values v=AutoTune.combine(stats,flags,0,0,0,0,0);
         if((mode.equals("all")||mode.equals("all5"))&&(v.s>88||v.c>11||v.n>18||v.g>12))throw new AssertionError("Profile stacking not bounded");
         for(int f:new int[]{AutoTune.PLATE,AutoTune.PLATE|AutoTune.HORIZONTAL,AutoTune.PLATE|AutoTune.VERTICAL,AutoTune.PLATE|DetailMode.BLUR5,AutoTune.PLATE|DetailMode.BLUR7}){
