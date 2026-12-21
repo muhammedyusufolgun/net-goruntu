@@ -5,7 +5,7 @@ import android.graphics.RectF;
 
 /** Deterministic, conservative image-statistics tuning; no recognition or inferred pixels. */
 final class AutoTune {
-    static final int AUTO=1, DETAIL=2, SLOW=4, PLATE=8, PERSON=16, VEHICLE=32,
+    static final int AUTO=DetailMode.AUTO, DETAIL=DetailMode.DETAIL, SLOW=4, PLATE=DetailMode.PLATE, PERSON=DetailMode.PERSON, VEHICLE=DetailMode.VEHICLE,
             NIGHT=64, CONTRAST=128, DENOISE=256, GRAY=512, NORMALIZE=1024, DEINTERLACE=2048,
             TEXT=DetailMode.TEXT, HORIZONTAL=DetailMode.HORIZONTAL, VERTICAL=DetailMode.VERTICAL;
     static final class Stats {
@@ -79,8 +79,11 @@ final class AutoTune {
             g=bound((126-st.mean)*.10,-10,12);
             if((flags&NIGHT)!=0){b=Math.max(b,6);g=Math.max(g,10);}
             if((flags&CONTRAST)!=0)c=Math.min(11,c+3);
-            s=bound(79-st.noise*1.35,48,79);
-            if((flags&DETAIL)!=0)s=Math.min(84,s+5);
+            if(span<12)norm=false;
+            s=bound(82-st.noise*1.6,45,82);
+            if((flags&DETAIL)!=0)s=Math.min(88,s+6);
+            if((flags&PERSON)!=0&&!DetailMode.textual(flags)&&(flags&DETAIL)==0)s=Math.min(s,66);
+            if(span<12||st.edge<.5)s=Math.min(s,45);
             n=bound(st.noise*1.5,0,13);
             if((flags&DENOISE)!=0)n=Math.min(18,n+5);
             // Slider offsets remain meaningful but prevent excessive clipping/halo chains.

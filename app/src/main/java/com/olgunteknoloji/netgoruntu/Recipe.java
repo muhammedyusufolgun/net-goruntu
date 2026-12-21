@@ -45,7 +45,7 @@ final class Recipe {
     String graph(boolean presentation,boolean clip,boolean includeDeinterlace){
         ArrayList<String> a=new ArrayList<>();
         if(deinterlace&&includeDeinterlace)a.add("bwdif=mode=send_frame:parity=auto:deint=interlaced");
-        boolean detail=DetailMode.active(profiles),text=DetailMode.textual(profiles);
+        boolean detail=DetailMode.active(profiles)||sharpness>0,text=DetailMode.textual(profiles);
         // The selected ROI must drive the tonal stretch; do not normalize the background first.
         // Masked presentation copies keep full-image processing to retain original mask geometry.
         boolean earlyCrop=detail&&crop!=null&&(!presentation||masks.isEmpty());
@@ -58,7 +58,7 @@ final class Recipe {
             DetailMode.sharpen(a,profiles,sharpness,noise);
             // Tonal stretching is bounded, even when Normalize/Contrast are both selected.
             if(text||normalize){
-                a.add("normalize=smoothing=0:independence=0:blackpt=0x181818:whitept=0xe7e7e7:strength="+(normalize?"0.68":"0.52"));
+                a.add("normalize=smoothing=0:independence=0:blackpt=0x181818:whitept=0xe7e7e7:strength="+(normalize?"0.58":"0.48"));
             }
             a.add("format=yuv444p");
             if(brightness!=0||contrast!=0||gamma!=0)a.add("eq=brightness="+f(brightness/100.0)+":contrast="+f(Math.pow(2,contrast/100.0))+":gamma="+f(Math.pow(2,gamma/100.0)));

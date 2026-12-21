@@ -4,12 +4,12 @@ import java.util.List;
 
 /** Finite-support, regularized inverse of a triangular blur model. Uses source samples only. */
 final class DetailMode {
-    static final int PLATE=8,TEXT=4096,HORIZONTAL=8192,VERTICAL=16384,BLUR5=32768,BLUR7=65536,BLUR3=131072;
+    static final int AUTO=1,DETAIL=2,PLATE=8,PERSON=16,VEHICLE=32,TEXT=4096,HORIZONTAL=8192,VERTICAL=16384,BLUR5=32768,BLUR7=65536,BLUR3=131072;
     static final int MODEL_X=262144,MODEL_Y=524288;
     static final int BLUR_MASK=BLUR3|BLUR5|BLUR7;
     static boolean textual(int flags){return (flags&(PLATE|TEXT))!=0;}
     static boolean directional(int flags){return (flags&(HORIZONTAL|VERTICAL))!=0;}
-    static boolean active(int flags){return textual(flags)||directional(flags);}
+    static boolean active(int flags){return textual(flags)||directional(flags)||(flags&(DETAIL|AUTO|PERSON|VEHICLE))!=0;}
     static int blurSize(int flags){return (flags&BLUR7)!=0?7:(flags&BLUR5)!=0?5:3;}
     static int nextBlur(int flags){int n=flags&BLUR_MASK;return (flags&~BLUR_MASK)|(n==0?BLUR3:n==BLUR3?BLUR5:n==BLUR5?BLUR7:0);}
     static String blurLabel(int flags){return (flags&BLUR_MASK)==0?"Oto":blurSize(flags)+" px";}
@@ -29,7 +29,7 @@ final class DetailMode {
         for(int i=0;i<width;i++){h[i]=width/2+1-Math.abs(i-width/2);hs+=h[i];}
         for(int i=0;i<width;i++)h[i]/=hs;
         double[][] a=new double[n+1][n+2];double gain=Math.max(0,Math.min(1,strength/100.0));
-        double lambda=.024+.065*(1-gain)+.0018*Math.max(0,noise)+(twoAxes?.025:0);
+        double lambda=.017+.070*(1-gain)+.0030*Math.max(0,noise)+(twoAxes?.025:0);
         for(int i=0;i<n;i++){
             for(int j=0;j<n;j++){double z=0;for(int t=0;t<m;t++){int x=t-i,y=t-j;if(x>=0&&x<width&&y>=0&&y<width)z+=h[x]*h[y];}a[i][j]=z+(i==j?lambda:0);}
             a[i][n]=1;int q=center-i;a[i][n+1]=q>=0&&q<width?h[q]:0;a[n][i]=1;
@@ -44,25 +44,31 @@ final class DetailMode {
         }
         double[] k=new double[n];double l1=0;
         for(int i=0;i<n;i++){double symmetric=(a[i][n+1]+a[n-1-i][n+1])*.5;k[i]=gain*symmetric+(i==n/2?1-gain:0);l1+=Math.abs(k[i]);}
-        double cap=twoAxes?1.62:2.15;
+        double cap=twoAxes?1.78:2.40;
         if(l1>cap){double blend=(cap-1)/(l1-1);for(int i=0;i<n;i++)k[i]=blend*k[i]+(i==n/2?1-blend:0);}
         return k;
     }
     static int[] quantized(int flags,int strength,int noise){
         int direction=axes(flags);boolean two=direction==(HORIZONTAL|VERTICAL);
         double[] k=inverse(blurSize(flags),strength,noise,two);
-        int[] out=new int[two?TAPS*TAPS:TAPS];int sum=0;
-        for(int i=0;i<out.length;i++){out[i]=(int)Math.round(UNIT*(two?k[i/TAPS]*k[i%TAPS]:k[i]));sum+=out[i];}
+        // Always use the square implementation. FFmpeg 8's column slice path
+        // can leave small tiles unwritten (or process past a slice boundary).
+        // A centered row/column in a square kernel is mathematically equivalent.
+        int[] out=new int[TAPS*TAPS];int sum=0;
+        for(int i=0;i<out.length;i++){
+            int y=i/TAPS,x=i%TAPS;
+            double v=two?k[y]*k[x]:direction==HORIZONTAL?(y==TAPS/2?k[x]:0):(x==TAPS/2?k[y]:0);
+            out[i]=(int)Math.round(UNIT*v);sum+=out[i];
+        }
         out[out.length/2]+=UNIT-sum; // exact unity at the native coefficient scale
         return out;
     }
     static void sharpen(List<String> filters,int flags,int strength,int noise){
         if(strength<=0)return;
-        int direction=axes(flags);boolean two=direction==(HORIZONTAL|VERTICAL);
         int[] taps=quantized(flags,strength,noise);StringBuilder matrix=new StringBuilder();
         for(int v:taps){if(matrix.length()>0)matrix.append(' ');matrix.append(v);}
-        filters.add("convolution=0m="+matrix+":0rdiv="+"0.0009765625"+(two?"":direction==HORIZONTAL?":0mode=row":":0mode=column")+":enable=gte(w\\,7)*gte(h\\,7)");
+        filters.add("convolution=0m="+matrix+":0rdiv="+"0.0009765625"+":0mode=square"+":enable=gte(w\\,7)*gte(h\\,7)");
         // Only a small, single fine-scale pass follows model inversion. No stacked CAS/unsharp.
-        filters.add("unsharp=3:3:"+Recipe.f(.16*strength/100.0)+":3:3:0:enable=gte(w\\,3)*gte(h\\,3)");
+        filters.add("unsharp=3:3:"+Recipe.f(.28*strength/100.0)+":3:3:0:enable=gte(w\\,3)*gte(h\\,3)");
     }
 }

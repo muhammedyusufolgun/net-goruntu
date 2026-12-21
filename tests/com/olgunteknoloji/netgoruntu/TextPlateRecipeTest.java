@@ -5,6 +5,17 @@ import java.util.*;
 public final class TextPlateRecipeTest {
     public static void main(String[] args)throws Exception{
         String mode=args[0];int flags=mode.equals("text")?AutoTune.TEXT:AutoTune.PLATE;
+        if(mode.equals("detail"))flags=AutoTune.DETAIL;
+        if(mode.equals("auto"))flags=AutoTune.AUTO;
+        if(mode.startsWith("tile")){
+            int f=AutoTune.DETAIL|DetailMode.BLUR7;
+            if(mode.equals("tileH"))f|=AutoTune.HORIZONTAL;
+            if(mode.equals("tileV"))f|=AutoTune.VERTICAL;
+            Recipe t=new Recipe(0,0,0,88,4,false,false,false,0,null,Collections.singletonList(new RectF(.3f,.3f,.9f,.9f)),0,0,false,1,f);
+            String normal=t.graph(false,false),masked=t.graph(true,false);
+            if(normal.contains("drawbox")||!masked.contains("drawbox")||!normal.contains("0mode=square")||!t.reference().graph(false,false).equals("null"))throw new AssertionError("Mask isolation / square convolution");
+            System.out.println(mode.equals("tileMask")?masked:normal);return;
+        }
         if(mode.equals("horizontal"))flags|=AutoTune.HORIZONTAL;
         if(mode.equals("vertical"))flags|=AutoTune.VERTICAL;
         if(mode.equals("both"))flags|=AutoTune.HORIZONTAL|AutoTune.VERTICAL;
@@ -22,14 +33,14 @@ public final class TextPlateRecipeTest {
             b.setPixels(pixel,0,160,0,0,160,80);stats=AutoTune.analyze(b,roi);
         }
         AutoTune.Values v=AutoTune.combine(stats,flags,0,0,0,0,0);
-        if((mode.equals("all")||mode.equals("all5"))&&(v.s>84||v.c>11||v.n>18||v.g>12))throw new AssertionError("Profile stacking not bounded");
+        if((mode.equals("all")||mode.equals("all5"))&&(v.s>88||v.c>11||v.n>18||v.g>12))throw new AssertionError("Profile stacking not bounded");
         for(int f:new int[]{AutoTune.PLATE,AutoTune.PLATE|AutoTune.HORIZONTAL,AutoTune.PLATE|AutoTune.VERTICAL,AutoTune.PLATE|DetailMode.BLUR5,AutoTune.PLATE|DetailMode.BLUR7}){
             int[] taps=DetailMode.quantized(f,80,10);int sum=0;for(int tap:taps)sum+=tap;
             if(sum!=DetailMode.UNIT)throw new AssertionError("DC gain");
         }
         Recipe r=new Recipe(v.b,v.c,v.g,v.s,v.n,v.gray,v.norm,v.deint,0,roi,Collections.emptyList(),0,19,false,1,AutoTune.resolveProfiles(stats,flags));
         String graph=r.graph(false,false,false);
-        if(!graph.startsWith("crop=")||!graph.contains("normalize=")||!graph.contains("convolution="))throw new AssertionError(graph);
+        if(!graph.startsWith("crop=")||(DetailMode.textual(flags)&&!graph.contains("normalize="))||!graph.contains("0mode=square")||graph.contains("0mode=column")||graph.contains("0mode=row"))throw new AssertionError(graph);
         if(r.reference().graph(false,false).contains("convolution"))throw new AssertionError("reference enhanced");
         if(mode.equals("compare"))System.out.println(r.comparisonGraph(false,"trim=start_frame=0:end_frame=20,setpts=PTS-STARTPTS"));
         else if(mode.equals("video")||mode.equals("allvideo"))System.out.println(r.graph(false,true)+",trim=start_frame=0:end_frame=20,setpts=PTS-STARTPTS");

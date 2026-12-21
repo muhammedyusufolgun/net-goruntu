@@ -41,6 +41,30 @@ graph(){ java -cp "$D/classes:$CP" com.olgunteknoloji.netgoruntu.TextPlateRecipe
 for mode in raw text horizontal vertical both horizontal5 horizontal7 all all5; do
   "$FFMPEG" -v error -y -filter_threads 2 -i "$D/source.pgm" -vf "$(graph "$mode")" -frames:v 1 -pix_fmt gray -f rawvideo "$D/$mode.gray"
 done
+# Narrow ROI regression: a constant field cannot legitimately acquire black tiles.
+# Exercise horizontal/vertical/square kernels and single/multi-thread scheduling.
+for mode in tileH tileV tileBoth tileMask; do graph "$mode" > "$D/$mode.graph"; done
+python3 - "$D" "$FFMPEG" <<'PYTEST'
+import pathlib,sys,subprocess
+d=pathlib.Path(sys.argv[1]); ff=sys.argv[2]
+def render(w,h,mode,threads):
+    pgm=d/"tile.pgm"; pgm.write_bytes(f"P5\n{w} {h}\n255\n".encode()+bytes([128])*(w*h))
+    graph=(d/(mode+".graph")).read_text().strip()
+    output=subprocess.check_output([ff,"-v","error","-filter_threads",str(threads),"-i",str(pgm),"-vf",graph,"-frames:v","1","-pix_fmt","gray","-f","rawvideo","-threads","1","pipe:1"])
+    assert len(output)==w*h,(w,h,mode,threads,len(output))
+    return output
+for w,h in [(8,8),(12,18),(18,18),(24,24),(30,30),(44,44),(58,58),(32,48),(96,32),(122,74)]:
+    for mode in ["tileH","tileV","tileBoth"]:
+        for threads in [1,4,16]:
+            a=render(w,h,mode,threads)
+            assert min(a)>=120 and max(a)<=136,(mode,w,h,threads,min(a),max(a))
+a=render(58,58,"tileMask",1)
+assert min(a)<=5 and max(a)>=120,"Explicit presentation masking must still work"
+print("PASS 90 small/narrow ROI runs: no black tiles, constant-field preservation, explicit mask isolation.")
+PYTEST
+for mode in detail auto; do
+  "$FFMPEG" -v error -y -filter_threads 1 -i "$D/source.pgm" -vf "$(graph "$mode")" -frames:v 1 -pix_fmt gray -f rawvideo "$D/$mode.gray"
+done
 # Regression for the screenshot's previous all-buttons-on chain (no forced deinterlace here).
 "$FFMPEG" -v error -y -filter_threads 2 -i "$D/source.pgm" -vf "crop=96:32:32:24,format=yuv444p,hqdn3d=1.642857:2.705882:0.000001:0.000001,normalize=smoothing=0:independence=0:strength=1,format=yuv444p,eq=brightness=0.01:contrast=1.283:gamma=1.141,unsharp=7:7:0.728:7:7:0,convolution=0m=0 -1 0 -1 12 -1 0 -1 0:0rdiv=0.125,convolution=0m=-1 -1 8 -1 -1:0rdiv=0.25:0mode=row,convolution=0m=-1 -1 8 -1 -1:0rdiv=0.25:0mode=column,cas=strength=0.637:planes=1,unsharp=3:3:0.637:3:3:0" -frames:v 1 -pix_fmt gray -f rawvideo "$D/oldall.gray"
 python3 - "$D" <<'PY'
@@ -51,6 +75,10 @@ def contrast(p):
  return sum(b)/len(b)-sum(a)/len(a)
 raw=(d/"raw.gray").read_bytes(); assert len(raw)==len(t)
 baseline=contrast(raw)
+for mode in ("detail","auto"):
+    out=(d/(mode+".gray")).read_bytes()
+    assert len(out)==len(t) and contrast(out)>baseline*1.03,(mode,contrast(out),baseline)
+    print(f"PASS {mode} independent detail: synthetic contrast {baseline:.1f} -> {contrast(out):.1f}")
 for mode in ("text","horizontal","vertical","both","horizontal5","horizontal7","all","all5"):
  out=(d/(mode+".gray")).read_bytes(); assert len(out)==len(t),(mode,len(out),len(t))
  gain=contrast(out); assert gain>baseline*1.3,(mode,gain,baseline)

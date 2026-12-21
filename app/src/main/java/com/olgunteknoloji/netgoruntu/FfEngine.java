@@ -84,7 +84,7 @@ final class FfEngine {
     void preview(File png,String graph,File output,File diag)throws Exception {
         if(output.exists()&&!output.delete())throw new IOException("Önizleme dosyası yenilenemedi.");
         ArrayList<String> a=ffInput(png,"image2");
-        a.addAll(Arrays.asList("-map","0:v:0","-an","-vf",graph,"-frames:v","1","-c:v","png","-pix_fmt","rgb24","-threads","1","-f","image2","-update","1",output.getAbsolutePath()));
+        a.addAll(Arrays.asList("-filter_threads","1","-map","0:v:0","-an","-vf",graph,"-frames:v","1","-c:v","png","-pix_fmt","rgb24","-threads","1","-f","image2","-update","1",output.getAbsolutePath()));
         run(ffmpeg,a,diag,null,false);
         if(!output.isFile()||output.length()==0)throw new IOException("Önizleme oluşturulamadı.");
     }
@@ -95,8 +95,8 @@ final class FfEngine {
         double relEnd=Double.isFinite(end.pts)&&Double.isFinite(meta.start)?Math.max(relStart+endStep,end.pts-meta.start+endStep):(Double.isFinite(end.pts)?Math.max(relStart+endStep,end.pts+endStep):(last+1)/nominalFps);
         long totalFrames=(long)last-first+1;
         boolean ptsKnown=Double.isFinite(start.pts)&&Double.isFinite(end.pts);String timing=PlaybackTiming.filter(first,last,recipe.frameRate,recipe.speed,nominalFps,ptsKnown);
-        if(comparison)a.addAll(Arrays.asList("-filter_complex_threads","2","-filter_complex",recipe.comparisonGraph(presentation,timing),"-map","[comparison]"));
-        else a.addAll(Arrays.asList("-filter_threads","2","-map","0:v:0","-vf",recipe.graph(presentation,true)+","+timing));
+        if(comparison)a.addAll(Arrays.asList("-filter_complex_threads","1","-filter_complex",recipe.comparisonGraph(presentation,timing),"-map","[comparison]"));
+        else a.addAll(Arrays.asList("-filter_threads","1","-map","0:v:0","-vf",recipe.graph(presentation,true)+","+timing));
         a.addAll(PlaybackTiming.videoArgs(recipe.frameRate,recipe.speed,nominalFps,ptsKnown));
         a.addAll(Arrays.asList("-c:v","libx264","-bf","0","-preset","veryfast","-crf","16","-pix_fmt","yuv420p","-threads","3"));
         if(meta.audio){a.addAll(Arrays.asList("-map","0:a:0?","-af","atrim=start="+Recipe.f(relStart)+":end="+Recipe.f(relEnd)+",asetpts=PTS-"+Recipe.f(relStart)+"/TB"+PlaybackTiming.audioTempo(PlaybackTiming.audioFactor(recipe.frameRate,recipe.speed,nominalFps,ptsKnown,totalFrames,relEnd-relStart)),"-c:a","aac","-b:a","160k"));}else a.add("-an");
