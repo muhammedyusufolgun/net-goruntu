@@ -1,7 +1,13 @@
-# Net Görüntü – Video Çözümleyici 3.1.0
+# Net Görüntü – Video Çözümleyici 3.2.0
 
 Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır; internet izni yoktur.
 
+## 3.2.0 hedefe göre inceleme
+- Netlik, Plaka ve Çözümleme hedefleri tek dokunuşta ayrı başlangıç reçetelerini yükler; eski filtreler ve ince ayar ofsetleri üst üste birikmez. Her hedefte ilgili filtre ve kısayollar bulunur.
+- Netlik: Netlik + Çok kare; gürültü düzeltmesi -3. Plaka: Plaka + Netlik + Çok kare; gürültü düzeltmesi -5, yön ve genişlik otomatik. Genel çözümleme: Otomatik. Bunlar kaynak istatistiklerine göre çözülür; plaka tanıma veya netlik garantisi değildir.
+- Tüm filtreler / manuel, mevcut filtre ayarını değiştirmeden bütün kontrolleri açar. Hedefe dönülürse başlangıç reçetesi yeniden uygulanır. Manuel değişiklikler "Özel ayar" olarak gösterilir. Ortak düğmeler eşzamanlı görünür.
+- Oynatma/kare hızı ve seçili alan, döndürme, maske ve yakınlaştırma hedef değişimlerinden bağımsızdır. Filtre sıfırlama artık yalnızca görüntü filtrelerini ve ince ayarları sıfırlar. İnce ayar değerleri gerçek etkin değerlerden ayrı olarak ofsetlerdir.
+ 
 ## 3.1.0 alt piksel rekonstrüksiyonu
 - Plaka veya Yazı + Çok kare seçiliyken çift boyutlu luma çözümleme, çift eksen seçimini korur. 5 kaynak kare, doğrulanmış hareket eşlemesi ve çeyrek-piksel inceltme; en az iki komşuda fraksiyonel faz farkı ve yeterli kaynak örneği aranır.
 - Kaynak piksel ayak izi ve küçük yönlü optik PSF ile ileri tahmin / geri izdüşüm; sınırlandırılmış yerel parlaklık aralığı ve düzenlileştirme. Eşleşme yetersiz bölgeler yalnız interpolasyonla büyütülür. Renk kanalları merkez kaynaktan büyütülür. Üretici AI / OCR / plaka karakter tahmini yoktur.

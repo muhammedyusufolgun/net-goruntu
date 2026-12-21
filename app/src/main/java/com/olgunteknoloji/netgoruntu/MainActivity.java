@@ -26,10 +26,14 @@ public final class MainActivity extends Activity {
     int frames,current,rotation,profiles,speedIndex,fpsIndex;boolean playRequested,timingResumePending;boolean loaded,busy,selectMask,maskPresentation,previewRunning,resetPreviewZoom,settingControls;volatile boolean destroyed;
     long revision,progressLast;RectF crop;final ArrayList<RectF> masks=new ArrayList<>();
     final LinkedHashMap<Button,Integer> profileButtons=new LinkedHashMap<>();
+    final LinkedHashMap<Integer,Button> goalButtons=new LinkedHashMap<>();
+    final LinkedHashMap<Integer,LinearLayout> goalPanels=new LinkedHashMap<>();
+    final ArrayList<Button> blurButtons=new ArrayList<>(),pixelButtons=new ArrayList<>(),groupActions=new ArrayList<>();
+    int selectedGoal=AnalysisPreset.NONE;TextView goalStatus;Button manualGoal,resetFilterButton;
     final Runnable previewTask=this::runPreview;
     final Runnable timingRestart=()->{boolean pending=timingResumePending;timingResumePending=false;if(pending&&loaded&&!busy&&!destroyed)prepareVideo(false);};
     CompareView viewer;FrameLayout imagePanel;ZoomPlayer playback;LinearLayout rootLayout,fixedLayout,frameLayout;boolean fullscreen,playingDirect,directOriginalFailed;int oldOrientation,oldSystemUi;boolean oldWindowFullscreen;final LinkedHashMap<View,Integer> fullscreenHidden=new LinkedHashMap<>();Button returnFrame;MediaController media;LinearLayout playbackLabels;TextView playbackLeft,playbackRight;boolean videoVisible;int videoMode=1;SeekBar timeline,bright,contrast,gamma,sharp,noise;TextView position,state,percent,zoomLabel,region,progressLabel,effective,fpsLabel,timingLabel,comparisonInfo;
-    ProgressBar progress;Button open,save,play,cancel,blurButton,slowButton,fpsDown,fpsUp,originalMode,processedMode,compareMode,seekExact,prev,next,back,forward,chooseCrop,chooseMask,clearCrop,clearMasks,maskToggle,rotate,find,pixelView;
+    ProgressBar progress;Button open,save,play,cancel,slowButton,fpsDown,fpsUp,originalMode,processedMode,compareMode,seekExact,prev,next,back,forward,chooseCrop,chooseMask,clearCrop,clearMasks,maskToggle,rotate,find,pixelView;
     // The worker owns these source/MP4 caches. The UI only receives immutable bitmap snapshots.
     EvidenceCase rawOwner,preparedOwner;int rawFrame=-1,deintFrame=-1,shownFrame=-1;
     Bitmap rawBitmap;File rawPng,deintPng,pendingSave,temporalRaw;EvidenceCase temporalOwner;String temporalKey="",temporalSummary="";final File[] preparedFiles=new File[4];final String[] preparedKeys={"","","",""};
@@ -67,8 +71,125 @@ public final class MainActivity extends Activity {
         if(maskToggle!=null){maskToggle.setText("Sunum maskesi: "+(active?"Açık":"Kapalı"));maskToggle.setTextColor(active?Color.WHITE:DARK);maskToggle.setBackground(bg(active?0xff9a3412:0xffedf5fb,active?0:0xffcddfeb,8));}
         if(region!=null)region.setText((crop!=null?"Seçili alan. ":"")+(masks.isEmpty()?"":masks.size()+" maske • "+(active?"Sunum kopyasında gizli":"Görüntüde uygulanmıyor")));
     }
-    void updateProfiles(){for(Map.Entry<Button,Integer> it:profileButtons.entrySet()){boolean yes=(profiles&it.getValue())!=0;Button b=it.getKey();b.setSelected(yes);b.setTextColor(yes?Color.WHITE:DARK);b.setBackground(bg(yes?BLUE:0xffeff6fc,yes?BLUE:0xffcddfeb,8));}if(blurButton!=null)blurButton.setText("Bulanıklık: "+DetailMode.blurLabel(profiles));}
-    void changeBlur(){if(busy)return;if(!DetailMode.active(profiles))profiles|=AutoTune.PLATE;else profiles=DetailMode.nextBlur(profiles);updateProfiles();requestPreview(false,true);}
+    void selectedStyle(Button b,boolean yes){
+        b.setSelected(yes);b.setTextColor(yes?Color.WHITE:DARK);
+        b.setBackground(bg(yes?BLUE:0xffeff6fc,yes?BLUE:0xffcddfeb,8));
+    }
+    void updateProfiles(){
+        for(Map.Entry<Button,Integer> it:profileButtons.entrySet())selectedStyle(it.getKey(),(profiles&it.getValue())!=0);
+        for(Button b:blurButtons)b.setText("Bulanıklık: "+DetailMode.blurLabel(profiles));
+        updateGoalState();
+    }
+    void updateGoalState(){
+        for(Map.Entry<Integer,Button> it:goalButtons.entrySet())selectedStyle(it.getValue(),selectedGoal==it.getKey());
+        for(Map.Entry<Integer,LinearLayout> it:goalPanels.entrySet())it.getValue().setVisibility(selectedGoal==it.getKey()?View.VISIBLE:View.GONE);
+        if(manualGoal!=null){selectedStyle(manualGoal,selectedGoal==AnalysisPreset.MANUAL);manualGoal.setText(selectedGoal==AnalysisPreset.MANUAL?"Manuel filtreler açık":"Tüm filtreler / manuel");}
+        if(goalStatus==null)return;
+        AnalysisPreset preset=AnalysisPreset.of(selectedGoal);
+        if(preset!=null&&bright!=null&&contrast!=null&&gamma!=null&&sharp!=null&&noise!=null){
+            boolean exact=preset.matches(profiles,value(bright),value(contrast),value(gamma),value(sharp),value(noise));
+            goalStatus.setText(exact?"Hazır profil etkin • Ayarlanabilir":"Özel ayar • Profili yeniden uygulamak için hedefe dokunun");
+        }else if(selectedGoal==AnalysisPreset.MANUAL)goalStatus.setText("Manuel filtre seçimi • Mevcut ayarlar korundu");
+        else goalStatus.setText("Hedef seçin; yeni profil önceki filtrelerin yerini alır.");
+    }
+    void applyGoal(int goal){
+        if(busy)return;
+        AnalysisPreset preset=AnalysisPreset.of(goal);
+        selectedGoal=goal;
+        if(preset==null){updateProfiles();return;}
+        profiles=preset.apply(profiles);
+        settingControls=true;
+        try{
+            bright.setProgress(100+preset.b);contrast.setProgress(100+preset.c);gamma.setProgress(100+preset.g);
+            sharp.setProgress(100+preset.s);noise.setProgress(100+preset.n);
+        }finally{settingControls=false;}
+        updateProfiles();effective.setText(loaded?"Yeni profil hazırlanıyor…":"Dosya seçildiğinde uygulanacak.");requestPreview(false,true);
+    }
+    void changeBlur(){if(busy)return;if(!DetailMode.active(profiles))profiles|=AutoTune.DETAIL;profiles=DetailMode.nextBlur(profiles);updateProfiles();requestPreview(false,true);}
+    void addFilterRow(LinearLayout panel,Button... buttons){LinearLayout r=row();equal(r,buttons);add(panel,r,-2);space(panel,5);}
+    LinearLayout goalPanel(int goal,String label,String aim){
+        LinearLayout p=column();title(p,label);add(p,text(aim,11,MUTED,false),-2);space(p,7);
+        goalPanels.put(goal,p);p.setVisibility(View.GONE);return p;
+    }
+    Button goalButton(String label,int goal){
+        Button b=button(label,false,()->applyGoal(goal));goalButtons.put(goal,b);
+        b.setMaxLines(1);b.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,TypedValue.COMPLEX_UNIT_SP);return b;
+    }
+    Button multiButton(){
+        Button b=profile("Çok kare (5)",TemporalFusion.FLAG);
+        b.setOnLongClickListener(v->{new AlertDialog.Builder(this).setTitle("Çok kare iyileştirme").setMessage("Seçili kareyi çevresindeki en çok dört kaynak kareyle hizalar. Yeterli kaynak örneği varsa ayrıntıları birleştirir. Plaka ve Yazı ile uygun küçük kaynaklarda 2× alt piksel çözümleme yapılır. Okunabilirlik garantisi değildir.").setPositiveButton("Tamam",null).show();return true;});
+        return b;
+    }
+    void addDirection(LinearLayout p){
+        addFilterRow(p,directionProfile("Yatay iz ↔",AutoTune.HORIZONTAL,"Sağa-sola uzayan hareket bulanıklığını azaltmayı dener."),
+                directionProfile("Dikey iz ↕",AutoTune.VERTICAL,"Yukarı-aşağı uzayan hareket bulanıklığını azaltmayı dener."));
+        add(p,text("İkisi de kapalıysa iz yönü otomatik seçilir.",11,MUTED,false),-2);space(p,4);
+        Button blur=button("Bulanıklık: Oto",false,this::changeBlur);blurButtons.add(blur);add(p,blur,38);space(p,5);
+    }
+    Button groupAction(String label,Runnable task){Button b=button(label,false,task);groupActions.add(b);return b;}
+    Button makePixelButton(){
+        Button b=button("Piksel görünümü",false,()->{
+            if(!loaded||busy)return;viewer.setPixelMode(!viewer.pixelMode);updatePixelButtons();
+            if(videoVisible)requestPreview(false,false);
+        });pixelButtons.add(b);return b;
+    }
+    void updatePixelButtons(){for(Button b:pixelButtons){
+        selectedStyle(b,viewer.pixelMode);b.setText(viewer.pixelMode?"Piksel görünümü: açık":"Piksel görünümü");
+    }}
+    LinearLayout buildGoals(){
+        LinearLayout filters=card();title(filters,"İnceleme hedefi");
+        addFilterRow(filters,goalButton("Netlik",AnalysisPreset.SHARPNESS),goalButton("Plaka",AnalysisPreset.PLATE),goalButton("Çözümleme",AnalysisPreset.ANALYSIS));
+        goalStatus=text("Hedef seçin; yeni profil önceki filtrelerin yerini alır.",11,BLUE,true);add(filters,goalStatus,-2);space(filters,7);
+
+        LinearLayout detail=goalPanel(AnalysisPreset.SHARPNESS,"Netlik","Hedef: Kenar ayrıntısı ve hareket bulanıklığı.");
+        addFilterRow(detail,profile("Netlik",AutoTune.DETAIL),multiButton());
+        addDirection(detail);
+        addFilterRow(detail,profile("Kontrast",AutoTune.CONTRAST),profile("Gürültü",AutoTune.DENOISE));
+        Button detailPixel=makePixelButton();groupActions.add(detailPixel);
+        addFilterRow(detail,groupAction("Net kare ara",this::findSharp),detailPixel);
+        add(filters,detail,-2);
+
+        LinearLayout plate=goalPanel(AnalysisPreset.PLATE,"Plaka ve yazı inceleme","Hedef: Küçük karakterleri koruyarak seçili alanı inceleme.");
+        addFilterRow(plate,profile("Plaka",AutoTune.PLATE),profile("Yazı",AutoTune.TEXT),profile("Netlik",AutoTune.DETAIL));
+        addFilterRow(plate,multiButton(),profile("Gri ton",AutoTune.GRAY));
+        addDirection(plate);
+        addFilterRow(plate,groupAction("Alan seç",()->select(false)),groupAction("Net kare ara",this::findSharp));
+        Button pixel=makePixelButton();groupActions.add(pixel);add(plate,pixel,36);space(plate,5);
+        add(filters,plate,-2);
+
+        LinearLayout analysis=goalPanel(AnalysisPreset.ANALYSIS,"Genel çözümleme","Hedef: Sahne, kişi, araç ve düşük ışık ayrıntıları.");
+        addFilterRow(analysis,profile("Otomatik",AutoTune.AUTO),profile("Kişi",AutoTune.PERSON),profile("Araç",AutoTune.VEHICLE));
+        addFilterRow(analysis,profile("Gece",AutoTune.NIGHT),profile("Kontrast",AutoTune.CONTRAST),profile("Gürültü",AutoTune.DENOISE));
+        addFilterRow(analysis,profile("Gri ton",AutoTune.GRAY),profile("Normalize",AutoTune.NORMALIZE),profile("Deinterlace",AutoTune.DEINTERLACE));
+        addFilterRow(analysis,profile("Netlik",AutoTune.DETAIL),multiButton());
+        addFilterRow(analysis,groupAction("Kareye git",this::seekExact),groupAction("Net kare ara",this::findSharp));
+        add(filters,analysis,-2);
+
+        manualGoal=button("Tüm filtreler / manuel",false,()->applyGoal(AnalysisPreset.MANUAL));add(filters,manualGoal,38);space(filters,5);
+        LinearLayout manual=goalPanel(AnalysisPreset.MANUAL,"Manuel filtreler","Filtreleri bağımsız olarak açın veya kapatın.");
+        title(manual,"Ayrıntı ve hareket");
+        addFilterRow(manual,profile("Netlik",AutoTune.DETAIL),multiButton());
+        addDirection(manual);
+        title(manual,"İncelenecek hedef");
+        addFilterRow(manual,profile("Otomatik",AutoTune.AUTO),profile("Plaka",AutoTune.PLATE),profile("Yazı",AutoTune.TEXT));
+        addFilterRow(manual,profile("Kişi",AutoTune.PERSON),profile("Araç",AutoTune.VEHICLE));
+        title(manual,"Işık, renk ve kaynak");
+        addFilterRow(manual,profile("Gece",AutoTune.NIGHT),profile("Kontrast",AutoTune.CONTRAST),profile("Gürültü",AutoTune.DENOISE));
+        addFilterRow(manual,profile("Gri ton",AutoTune.GRAY),profile("Normalize",AutoTune.NORMALIZE),profile("Deinterlace",AutoTune.DEINTERLACE));
+        add(filters,manual,-2);
+        effective=text("Filtre yok",11,MUTED,false);add(filters,effective,-2);space(filters,5);
+        resetFilterButton=button("Filtreleri sıfırla",false,this::resetFilters);add(filters,resetFilterButton,38);
+        return filters;
+    }
+    LinearLayout buildTiming(){
+        LinearLayout timing=card();title(timing,"Oynatma ve kare hızı");
+        slowButton=button("Yavaşlat 1,00×",false,this::cycleSpeed);slowButton.setMaxLines(1);
+        slowButton.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,TypedValue.COMPLEX_UNIT_SP);add(timing,slowButton,38);space(timing,5);
+        LinearLayout cadence=row();fpsDown=button("Kare -",false,()->changeFps(-1));fpsUp=button("Kare +",false,()->changeFps(1));
+        cadence.addView(fpsDown,new LinearLayout.LayoutParams(dp(76),dp(36)));fpsLabel=text("Kaynak",13,DARK,true);fpsLabel.setGravity(Gravity.CENTER);
+        cadence.addView(fpsLabel,new LinearLayout.LayoutParams(0,dp(36),1));cadence.addView(fpsUp,new LinearLayout.LayoutParams(dp(76),dp(36)));add(timing,cadence,-2);
+        timingLabel=text("",11,MUTED,false);timingLabel.setGravity(Gravity.CENTER);add(timing,timingLabel,-2);updateTimingControls();return timing;
+    }
     double selectedSpeed(){return PlaybackTiming.SPEEDS[speedIndex];}
     int selectedFps(){return PlaybackTiming.RATES[fpsIndex];}
     void cancelTimingRestart(){timingResumePending=false;ui.removeCallbacks(timingRestart);}
@@ -156,28 +277,9 @@ public final class MainActivity extends Activity {
         });add(nav,timeline,32);LinearLayout n=row();back=button("−10",false,()->move(-10));prev=button("◀ Kare",false,()->move(-1));next=button("Kare ▶",false,()->move(1));forward=button("+10",false,()->move(10));equal(n,back,prev,next,forward);add(nav,n,-2);space(nav,5);
         LinearLayout modes=row();originalMode=button("Orijinal",false,()->selectMode(0));processedMode=button("İşlenmiş",false,()->selectMode(1));compareMode=button("Karşılaştır",false,()->selectMode(2));equal(modes,originalMode,processedMode,compareMode);add(nav,modes,-2);updateModeButtons();space(nav,5);
         LinearLayout extra=row();seekExact=button("Kareye git",false,this::seekExact);find=button("Net kare ara",false,this::findSharp);equal(extra,seekExact,find);add(nav,extra,-2);space(nav,5);
-        pixelView=button("Piksel görünümü",false,()->{
-            viewer.setPixelMode(!viewer.pixelMode);
-            pixelView.setSelected(viewer.pixelMode);pixelView.setText(viewer.pixelMode?"Piksel görünümü: açık":"Piksel görünümü");pixelView.setTextColor(viewer.pixelMode?Color.WHITE:DARK);pixelView.setBackground(bg(viewer.pixelMode?BLUE:0xffedf5fb,viewer.pixelMode?BLUE:0xffcddfeb,8));
-            if(videoVisible)requestPreview(false,false);
-        });add(nav,pixelView,36);add(main,nav,-2);space(main,6);
-
-        LinearLayout filters=card();title(filters,"Otomatik iyileştirme");
-        LinearLayout p1=row();slowButton=button("Yavaşlat 1,00×",false,this::cycleSpeed);slowButton.setMaxLines(1);slowButton.setHorizontallyScrolling(false);slowButton.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,TypedValue.COMPLEX_UNIT_SP);equal(p1,profile("Otomatik",AutoTune.AUTO),profile("Netlik",AutoTune.DETAIL),slowButton);add(filters,p1,-2);space(filters,5);
-        Button multi=profile("Çok kare (5)",TemporalFusion.FLAG);
-        multi.setOnLongClickListener(v->{new AlertDialog.Builder(this).setTitle("Çok kare iyileştirme").setMessage("Seçili kareyi çevresindeki en çok dört kaynak kareyle bölgesel olarak hizalar. Güvenilir eşleşmelerin parlaklık örneklerini birleştirir. Eşleşme yetersizse merkez kare korunur. Plaka ve Netlik ile birlikte kullanılabilir; yapay karakter üretmez. Taramalı kayıtta önce tarama düzeltmesi, ardından çok kareli hizalama yapılır.").setPositiveButton("Tamam",null).show();return true;});
-        add(filters,multi,42);space(filters,5);
-        LinearLayout cadence=row();fpsDown=button("Kare -",false,()->changeFps(-1));fpsUp=button("Kare +",false,()->changeFps(1));
-        cadence.addView(fpsDown,new LinearLayout.LayoutParams(dp(76),dp(36)));fpsLabel=text("Kaynak",13,DARK,true);fpsLabel.setGravity(Gravity.CENTER);
-        cadence.addView(fpsLabel,new LinearLayout.LayoutParams(0,dp(36),1));cadence.addView(fpsUp,new LinearLayout.LayoutParams(dp(76),dp(36)));add(filters,cadence,-2);
-        timingLabel=text("",11,MUTED,false);timingLabel.setGravity(Gravity.CENTER);add(filters,timingLabel,-2);updateTimingControls();space(filters,5);
-        LinearLayout p2=row();equal(p2,profile("Plaka",AutoTune.PLATE),profile("Kişi",AutoTune.PERSON),profile("Araç",AutoTune.VEHICLE));add(filters,p2,-2);space(filters,5);
-        LinearLayout pd=row();equal(pd,profile("Yazı",AutoTune.TEXT),directionProfile("Yatay iz ↔",AutoTune.HORIZONTAL,"Sağa-sola uzayan hareket bulanıklığını azaltmayı dener."),directionProfile("Dikey iz ↕",AutoTune.VERTICAL,"Yukarı-aşağı uzayan hareket bulanıklığını azaltmayı dener."));add(filters,pd,-2);add(filters,text("↔ Sağa-sola, ↕ yukarı-aşağı hareket bulanıklığı.",11,MUTED,false),-2);space(filters,5);
-        blurButton=button("Bulanıklık: Oto",false,this::changeBlur);add(filters,blurButton,38);space(filters,5);
-        LinearLayout p3=row();equal(p3,profile("Gece",AutoTune.NIGHT),profile("Kontrast",AutoTune.CONTRAST),profile("Gürültü",AutoTune.DENOISE));add(filters,p3,-2);space(filters,5);
-        LinearLayout p4=row();equal(p4,profile("Gri ton",AutoTune.GRAY),profile("Normalize",AutoTune.NORMALIZE),profile("Deinterlace",AutoTune.DEINTERLACE));add(filters,p4,-2);space(filters,5);
-        effective=text("Filtre yok",11,MUTED,false);add(filters,effective,-2);space(filters,4);
-        Button reset=button("Filtreleri sıfırla",false,this::resetFilters);add(filters,reset,39);add(main,filters,-2);space(main,6);
+        pixelView=makePixelButton();add(nav,pixelView,36);add(main,nav,-2);space(main,6);
+        add(main,buildGoals(),-2);space(main,6);
+        add(main,buildTiming(),-2);space(main,6);
 
         LinearLayout zoom=card();title(zoom,"Alan ve yakınlaştırma");LinearLayout z=row();Button zoomOut=button("Uzaklaştır -",false,()->changeZoom(1/1.5f)),zoomIn=button("Yakınlaştır +",false,()->changeZoom(1.5f)),fit=button("Sığdır",false,()->changeZoom(0));for(Button b:new Button[]{zoomOut,zoomIn,fit}){b.setMaxLines(1);b.setHorizontallyScrolling(false);b.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,TypedValue.COMPLEX_UNIT_SP);}equal(z,zoomOut,zoomIn,fit);add(zoom,z,-2);space(zoom,5);
         LinearLayout selections=row();chooseCrop=button("Alan seç",false,()->select(false));chooseMask=button("Maske seç",false,()->select(true));rotate=button("90° döndür",false,()->{if(loaded&&!busy){rotation=(rotation+90)%360;requestPreview(true,true);}});equal(selections,chooseCrop,chooseMask,rotate);add(zoom,selections,-2);space(zoom,5);
@@ -189,25 +291,32 @@ public final class MainActivity extends Activity {
             maskPresentation=!maskPresentation;updateMaskControls();requestPreview(false,true);
         });add(zoom,maskToggle,39);
         region=text("",11,MUTED,false);add(zoom,region,-2);updateMaskControls();add(main,zoom,-2);space(main,6);
-        LinearLayout fine=card();title(fine,"Canlı ince ayar");bright=slider(fine,"Parlaklık");contrast=slider(fine,"Kontrast");gamma=slider(fine,"Gama / gölgeler");sharp=slider(fine,"Netlik");noise=slider(fine,"Gürültü azaltma");state=text("",11,MUTED,false);add(fine,state,-2);add(main,fine,-2);
+        LinearLayout fine=card();title(fine,"Canlı ince ayar");add(fine,text("Değerler seçili profilin üzerine eklenen düzeltmelerdir.",11,MUTED,false),-2);space(fine,5);bright=slider(fine,"Parlaklık");contrast=slider(fine,"Kontrast");gamma=slider(fine,"Gama / gölgeler");sharp=slider(fine,"Netlik");noise=slider(fine,"Gürültü azaltma");state=text("",11,MUTED,false);add(fine,state,-2);add(main,fine,-2);updateProfiles();updatePixelButtons();
         TextView foot=text("Muhammed Yusuf OLGUN",12,0xff8a95a3,false);foot.setGravity(Gravity.CENTER);foot.setBackgroundColor(0xfff1f3f5);add(root,foot,30);
     }
     SeekBar slider(LinearLayout p,String label){
         LinearLayout line=row();line.addView(text(label,13,INK,true),new LinearLayout.LayoutParams(0,-2,1));TextView value=text("0",13,BLUE,true);line.addView(value);add(p,line,-2);
         SeekBar s=new SeekBar(this);s.setMax(200);s.setProgress(100);s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            public void onProgressChanged(SeekBar b,int n,boolean user){int v=n-100;value.setText(v>0?"+"+v:Integer.toString(v));if(user&&!settingControls)requestPreview(false,true);}
+            public void onProgressChanged(SeekBar b,int n,boolean user){int v=n-100;value.setText(v>0?"+"+v:Integer.toString(v));if(user&&!settingControls){updateGoalState();requestPreview(false,true);}}
             public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){if(!settingControls)requestPreview(false,true);}
         });add(p,s,34);return s;
     }
     int value(SeekBar s){return s.getProgress()-100;}
-    void resetFilters(){if(busy)return;profiles=0;maskPresentation=false;updateMaskControls();speedIndex=0;fpsIndex=0;updateTimingControls();settingControls=true;for(SeekBar s:new SeekBar[]{bright,contrast,gamma,sharp,noise})s.setProgress(100);settingControls=false;updateProfiles();requestPreview(false,true);}
+    void resetFilters(){if(busy)return;profiles=AnalysisPreset.clear(profiles);selectedGoal=AnalysisPreset.NONE;settingControls=true;
+        try{for(SeekBar s:new SeekBar[]{bright,contrast,gamma,sharp,noise})s.setProgress(100);}finally{settingControls=false;}
+        effective.setText("Filtre yok");updateProfiles();requestPreview(false,true);
+    }
     Input snapshot(){return new Input(evidence,meta,current,frames,profiles,rotation,value(bright),value(contrast),value(gamma),value(sharp),value(noise),crop,masks,selectedSpeed(),selectedFps(),maskPresentation);}
     void controls(){
         boolean ok=loaded&&!busy;for(Button b:new Button[]{play,save,seekExact,prev,next,back,forward,chooseCrop,chooseMask,clearCrop,clearMasks,rotate,find,originalMode,processedMode,compareMode,pixelView}){b.setEnabled(ok);b.setAlpha(ok?1:.45f);}
         open.setEnabled(!busy);open.setAlpha(busy?.45f:1);cancel.setEnabled(busy);cancel.setVisibility(busy?View.VISIBLE:View.INVISIBLE);timeline.setEnabled(ok);
         for(SeekBar s:new SeekBar[]{bright,contrast,gamma,sharp,noise})s.setEnabled(!busy);
         for(Button b:profileButtons.keySet()){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
-        for(Button b:new Button[]{slowButton,fpsDown,fpsUp,blurButton}){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}refreshPlayAppearance();
+        for(Button b:new Button[]{slowButton,fpsDown,fpsUp,manualGoal,resetFilterButton}){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
+        for(Button b:goalButtons.values()){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
+        for(Button b:blurButtons){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
+        for(Button b:groupActions){b.setEnabled(ok);b.setAlpha(ok?1:.45f);}
+        refreshPlayAppearance();
     }
     void start(String name){
         cancelTimingRestart();stopPlayback();playRequested=false;revision++;ui.removeCallbacks(previewTask);previewEngine.cancel();engine.begin();busy=true;progressLast=0;progress.setIndeterminate(true);percent.setText("…");progressLabel.setText(name);controls();
@@ -233,7 +342,7 @@ public final class MainActivity extends Activity {
             EvidenceCase ec=new EvidenceCase(this,name,"Belirtilmedi",true);evidence=ec;
             ec.copyImport(uri,bytes,engine,(f,l)->report(f<0?-1:f*.30,l));report(.31,"Video bilgisi okunuyor");engine.version(ec.engineVersion,ec.diagnostic);FfEngine.Meta md=engine.probe(ec.source,ec.name,ec.metadata,ec.diagnostic);meta=md;
             int n=engine.index(ec.source,md,ec.indexBin,ec.indexTsv,ec.diagnostic,(f,l)->report(f<0?-1:.35+.60*f,l));ec.append("FRAME_INDEX_CREATED",new JSONObject().put("decoded_frames",n));
-            postUi(()->{frames=n;current=0;loaded=true;timeline.setMax(n-1);timeline.setProgress(0);updateFrameText();finish("Dosya hazır");updateTimingControls();if(profiles==0&&value(bright)==0&&value(contrast)==0&&value(gamma)==0&&value(sharp)==0&&value(noise)==0){setViewMode(0);requestPreview(true,false);}else requestPreview(true,true);});
+            postUi(()->{frames=n;current=0;loaded=true;timeline.setMax(n-1);timeline.setProgress(0);updateFrameText();finish("Dosya hazır");updateTimingControls();if((profiles&~AutoTune.SLOW)==0&&value(bright)==0&&value(contrast)==0&&value(gamma)==0&&value(sharp)==0&&value(noise)==0){setViewMode(0);requestPreview(true,false);}else requestPreview(true,true);});
         }catch(Exception|OutOfMemoryError e){postUi(()->{loaded=false;fail(e instanceof Exception?(Exception)e:new IOException("Cihaz bellek sınırı aşıldı."));});}});
     }
     static String fmt(double n){return Double.isFinite(n)?String.format(Locale.US,"%.3f",n):"—";}
