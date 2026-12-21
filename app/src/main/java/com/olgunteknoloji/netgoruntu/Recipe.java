@@ -14,6 +14,15 @@ final class Recipe {
     Recipe(int b,int c,int g,int s,int n,boolean gray,boolean norm,boolean deint,int rot,RectF area,List<RectF> masks,int first,int last,boolean hd,double speed,int profiles){
         brightness=b;contrast=c;gamma=g;sharpness=s;noise=n;this.gray=gray;normalize=norm;deinterlace=deint;rotation=rot;crop=area==null?null:new RectF(area);this.masks=new ArrayList<>();for(RectF r:masks)this.masks.add(new RectF(r));this.first=first;this.last=last;hdLimit=hd;this.speed=speed==0.5?0.5:1.0;this.profiles=profiles;
     }
+    /** Geometry and playback speed are shared for a fair comparison; no enhancement or mask is applied. */
+    Recipe reference(){
+        return new Recipe(0,0,0,0,0,false,false,false,rotation,crop,Collections.emptyList(),first,last,hdLimit,speed,0);
+    }
+    String comparisonGraph(boolean presentation,String timing){
+        // Limit only the temporary preview composite, never the exported processed video.
+        String fit="scale=w=min(960\\,iw):h=min(1080\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p";
+        return "[0:v:0]split=2[raw][filtered];[raw]"+reference().graph(false,true)+","+fit+"[left];[filtered]"+graph(presentation,true)+","+fit+"[right];[left][right]hstack=inputs=2:shortest=0,"+timing+"[comparison]";
+    }
     static String f(double v){return String.format(Locale.US,"%.6f",v);}
     static String rect(RectF r) {return "crop=w=max(2\\,trunc(iw*"+f(r.width())+"/2)*2):h=max(2\\,trunc(ih*"+f(r.height())+"/2)*2):x=trunc(iw*"+f(r.left)+"/2)*2:y=trunc(ih*"+f(r.top)+"/2)*2";}
     String graph(boolean presentation,boolean clip){return graph(presentation,clip,true);}

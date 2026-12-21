@@ -42,7 +42,7 @@ jobs:
       - name: Verify codec configuration
         run: |
           for abi in arm64-v8a x86_64; do
-            for cfg in VVC_DECODER HEVC_DECODER H264_DECODER LIBDAV1D_DECODER LIBX264_ENCODER DHAV_DEMUXER ASF_DEMUXER MATROSKA_DEMUXER AVI_DEMUXER ATEMPO_FILTER MUXER_MP4; do
+            for cfg in VVC_DECODER HEVC_DECODER H264_DECODER LIBDAV1D_DECODER LIBX264_ENCODER DHAV_DEMUXER ASF_DEMUXER MATROSKA_DEMUXER AVI_DEMUXER ATEMPO_FILTER HSTACK_FILTER MUXER_MP4; do
               if [ "$cfg" = MUXER_MP4 ]; then cfg=MP4_MUXER; fi
               grep -q "^#define CONFIG_$cfg 1" "native/build/$abi/ffmpeg/config_components.h"
             done
@@ -52,6 +52,7 @@ jobs:
         run: |
           if ! command -v ffmpeg >/dev/null; then sudo apt-get update && sudo apt-get install -y ffmpeg; fi
           tests/host-smoke.sh
+          tests/compare-recipe.sh
       - name: Build signed APK
         env:
           KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}

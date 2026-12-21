@@ -1,10 +1,10 @@
-# Net Görüntü – Video Çözümleyici 2.2.1
+# Net Görüntü – Video Çözümleyici 2.3.0
 
 Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır; internet izni yoktur.
 
-## 2.2.1 hata düzeltmesi
+## 2.3.0 oynatma ve karşılaştırma
 
-MP4 doğrulama sonucu artık doğrudan doğrulanmış kare sayısını döndürür. Oynat ve Kaydet akışlarında yanlış JSON alt alanı araması kaldırılmıştır. Kare sayısı ve H.264 doğrulaması korunmuştur; ayrıntılı metadata yerel çalışma dosyasına yazılır.
+Karşılaştırma modu artık hem durağan karede hem video oynatmada orijinal referansı solda ve seçilen filtrelerle işlenmiş görüntüyü sağda yan yana gösterir. Tek kaynak akışı bölünerek ortak zaman çizelgesinde tek geçici MP4 oluşturulur. Oynat seçili görünümde baştan başlar; oynatma sırasında mod değiştirilirse yeni görünüm hazırlanır ve mümkün olduğunca mevcut zamandan devam eder. Kaydet kırmızı renktedir ve karşılaştırma görünümünden bağımsız olarak yalnızca işlenmiş MP4'ü kaydeder. Karşılaştırma önizlemesi her panel için en fazla 960×1080 boyuta uyarlanır; dışa aktarılan işlenmiş video bu sınıra tabi değildir. Orijinal referans ile işlenmiş görüntü aynı seçili geometri ve hızda eşleştirilir. Kare sayısı ve H.264 doğrulaması korunur.
 
 ## Kullanım
 
@@ -12,7 +12,7 @@ MP4 doğrulama sonucu artık doğrudan doğrulanmış kare sayısını döndür�
 2. Kare inceleme görüntüsü üstte sabit kalır; alttaki kontroller bağımsız kaydırılır. Önceki/sonraki kare, ±10 kare, doğrudan kare numarası, yakın kareler arasında göreli keskinlik araması ve orijinal/işlenmiş/karşılaştırma seçenekleri kullanılabilir.
 3. **Otomatik**, **Netlik**, **Yavaşlat 0,5×**, **Plaka**, **Kişi**, **Araç**, gece, kontrast, gürültü, gri ton, normalize ve deinterlace profilleri birlikte seçilebilir. Otomatik profil seçili kaynak kare veya seçilmiş bölgedeki luminans dağılımı, kenar ve gürültü istatistikleriyle filtre katsayılarını hesaplar; metadata taramalı video gösteriyorsa deinterlace uygular. Netlik/plaka/kişi/araç profilleri görüntü istatistiklerine göre ayarlanır; nesne bulma, yüz tanıma, plaka okuma veya eksik piksel üretimi yapmaz.
 4. Parlaklık, kontrast, gama, keskinlik ve gürültü azaltma sürgüleri veya profiller değiştiğinde önizleme otomatik güncellenir. Görüntü işleme sırasında son ayar önceliklidir; ekran hızı çözünürlüğe ve cihazın işlem gücüne bağlıdır. Alan seçme, maske, 90° döndürme ve yakınlaştırma kullanılabilir. Bölge seçimi döndürülmemiş tam karede yapılır.
-5. Açık yeşil **Oynat** seçili ayarlardan MP4 hazırlar ve sabit görüntü alanında ilk kareden oynatır. **Kaydet** aynı işlenmiş videoyu H.264/AAC MP4 olarak Android belge seçicisine aktarır (telefon veya kullanıcı tarafından seçilen Drive gibi belge sağlayıcısı). Aynı işlem reçetesindeki dosya yeniden kullanılır. Yavaşlatma, tüm kareleri koruyarak zaman aralığını ve varsa sesi 0,5× hıza getirir.
+5. Açık yeşil **Oynat** seçili görünümü (Orijinal, İşlenmiş veya Karşılaştır) güncel ayarlardan hazırlar ve sabit görüntü alanında ilk kareden oynatır. Kırmızı **Kaydet** karşılaştırma seçilmiş olsa dahi yalnızca işlenmiş videoyu H.264/AAC MP4 olarak Android belge seçicisine aktarır (telefon veya kullanıcı tarafından seçilen Drive gibi belge sağlayıcısı). Aynı işlem reçetesindeki dosya yeniden kullanılır. Yavaşlatma, tüm kareleri koruyarak zaman aralığını ve varsa sesi 0,5× hıza getirir.
 6. Dosya hazırlama ve MP4 kaydetme sırasında ilerleme görünür ve iptal edilebilir. Önizleme RGB PNG kaynak üzerinden işler; MP4 renk dönüşümü ve zamansal işleme nedeniyle küçük farklılık gösterebilir. Otomatik analiz, seçili kareden hesaplanan ayarları tüm video üzerinde sabit tutar. Adli paket, klip aralığı ve rapor alanları arayüzde bulunmaz.
 
 Yeni geçici inceleme kopyaları uygulama önbelleğinde tutulur. Başka bir video seçildiğinde veya etkinlik düzenli olarak kapatıldığında ilgili geçici kopya temizlenir; beklenmedik kapanma hâlinde önbellek kalabilir. Önceki sürümün kalıcı kayıtlarına ve kaynak videolara dokunulmaz.
