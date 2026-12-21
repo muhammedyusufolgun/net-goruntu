@@ -153,6 +153,7 @@ public final class MainActivity extends Activity {
         cadence.addView(fpsLabel,new LinearLayout.LayoutParams(0,dp(36),1));cadence.addView(fpsUp,new LinearLayout.LayoutParams(dp(76),dp(36)));add(filters,cadence,-2);
         timingLabel=text("",11,MUTED,false);timingLabel.setGravity(Gravity.CENTER);add(filters,timingLabel,-2);updateTimingControls();space(filters,5);
         LinearLayout p2=row();equal(p2,profile("Plaka",AutoTune.PLATE),profile("Kişi",AutoTune.PERSON),profile("Araç",AutoTune.VEHICLE));add(filters,p2,-2);space(filters,5);
+        LinearLayout pd=row();equal(pd,profile("Yazı",AutoTune.TEXT),profile("Yatay iz ↔",AutoTune.HORIZONTAL),profile("Dikey iz ↕",AutoTune.VERTICAL));add(filters,pd,-2);space(filters,5);
         LinearLayout p3=row();equal(p3,profile("Gece",AutoTune.NIGHT),profile("Kontrast",AutoTune.CONTRAST),profile("Gürültü",AutoTune.DENOISE));add(filters,p3,-2);space(filters,5);
         LinearLayout p4=row();equal(p4,profile("Gri ton",AutoTune.GRAY),profile("Normalize",AutoTune.NORMALIZE),profile("Deinterlace",AutoTune.DEINTERLACE));add(filters,p4,-2);space(filters,5);
         effective=text("Filtre yok",11,MUTED,false);add(filters,effective,-2);space(filters,4);
@@ -231,7 +232,7 @@ public final class MainActivity extends Activity {
         rawBitmap=bitmap(rawPng);rawFrame=in.frame;rawOwner=in.ec;
     }
     Recipe resolve(Input in,FfEngine e)throws Exception{
-        ensureRaw(in,e);AutoTune.Stats st=(in.flags&(AutoTune.AUTO|AutoTune.DETAIL|AutoTune.PLATE|AutoTune.PERSON|AutoTune.VEHICLE))!=0?AutoTune.analyze(rawBitmap,in.crop):AutoTune.NEUTRAL;
+        ensureRaw(in,e);AutoTune.Stats st=(in.flags&(AutoTune.AUTO|AutoTune.DETAIL|AutoTune.PLATE|AutoTune.PERSON|AutoTune.VEHICLE|AutoTune.TEXT|AutoTune.HORIZONTAL|AutoTune.VERTICAL))!=0?AutoTune.analyze(rawBitmap,in.crop):AutoTune.NEUTRAL;
         AutoTune.Values v=AutoTune.combine(st,in.flags,in.b,in.c,in.g,in.s,in.n);
         return new Recipe(v.b,v.c,v.g,v.s,v.n,v.gray,v.norm,v.deint||((in.flags&AutoTune.AUTO)!=0&&in.md.interlaced),in.rot,in.crop,in.masks,0,Math.max(0,in.total-1),false,in.speed,in.flags).withTiming(in.speed,in.frameRate);
     }
@@ -259,7 +260,7 @@ public final class MainActivity extends Activity {
             Preview x=produce(in);
             postUi(()->{previewRunning=false;if(!busy&&!videoVisible&&loaded&&evidence==in.ec&&current==in.frame){
                 shownFrame=in.frame;viewer.setImages(x.ref,x.processed,reset);state.setText("Orijinal "+x.full.getWidth()+"×"+x.full.getHeight()+" • İşlenmiş "+x.processed.getWidth()+"×"+x.processed.getHeight());
-                Recipe r=x.recipe;effective.setText("Etkin: Parlaklık "+r.brightness+" • Kontrast "+r.contrast+" • Gama "+r.gamma+" • Netlik "+r.sharpness+" • Gürültü "+r.noise+(r.speed<1?" • "+PlaybackTiming.speedLabel(r.speed):""));
+                Recipe r=x.recipe;effective.setText((DetailMode.active(r.profiles)?"Yazı/plaka ayrıntı • ":"")+"Etkin: Parlaklık "+r.brightness+" • Kontrast "+r.contrast+" • Gama "+r.gamma+" • Netlik "+r.sharpness+" • Gürültü "+r.noise+(r.speed<1?" • "+PlaybackTiming.speedLabel(r.speed):""));
                 progressLabel.setText(token==revision?"Kare hazır":"Canlı filtre uygulanıyor…");progress.setIndeterminate(token!=revision);if(token==revision)progress.setProgress(100);
             }
             if(!busy&&!videoVisible&&loaded&&token!=revision){ui.removeCallbacks(previewTask);ui.post(previewTask);}
@@ -271,7 +272,7 @@ public final class MainActivity extends Activity {
     }
     void findSharp(){
         if(!loaded||busy)return;final Input in=snapshot();start("Yakın kareler karşılaştırılıyor…");
-        work.execute(()->{try{int best=in.frame;double high=-1;File tmp=new File(in.ec.dir,"sharp-search.png");int lo=Math.max(0,in.frame-3),hi=Math.min(in.total-1,in.frame+3);
+        work.execute(()->{try{int best=in.frame;double high=-1;File tmp=new File(in.ec.dir,"sharp-search.png");int radius=in.crop!=null?10:5;int lo=Math.max(0,in.frame-radius),hi=Math.min(in.total-1,in.frame+radius);
             for(int i=lo;i<=hi;i++){engine.check();tmp.delete();engine.extract(in.ec.source,in.md,i,"null",tmp,in.ec.diagnostic);Bitmap b=bitmap(tmp);Bitmap cut=in.crop==null?b:reference(b,new Recipe(0,0,0,0,0,false,false,false,0,in.crop,Collections.emptyList(),0,0,true));double score=FrameFilters.sharpScore(cut);if(cut!=b)cut.recycle();b.recycle();if(score>high){high=score;best=i;}report((i-lo+1d)/(hi-lo+1),"Göreli keskinlik hesaplanıyor");}
             tmp.delete();final int n=best;postUi(()->{current=n;timeline.setProgress(n);updateFrameText();finish("En keskin yakın kare seçildi");requestPreview(false,false);});
         }catch(Exception e){postUi(()->fail(e));}});

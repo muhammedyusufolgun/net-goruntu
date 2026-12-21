@@ -45,13 +45,26 @@ final class Recipe {
     String graph(boolean presentation,boolean clip,boolean includeDeinterlace){
         ArrayList<String> a=new ArrayList<>();
         if(deinterlace&&includeDeinterlace)a.add("bwdif=mode=send_frame:parity=auto:deint=all");
-        if(brightness!=0||contrast!=0||gamma!=0)a.add("eq=brightness="+f(brightness/100.0)+":contrast="+f(Math.pow(2,contrast/100.0))+":gamma="+f(Math.pow(2,gamma/100.0)));
-        if(normalize)a.add("normalize=smoothing=0:independence=0:strength=1");
-        if(noise>0)a.add("hqdn3d="+f(noise/12.5)+":"+f(noise/18.75)+":0.000001:0.000001");
-        if(sharpness>0){a.add("unsharp=5:5:"+f(sharpness/85.0)+":5:5:0");a.add("cas=strength="+f(sharpness/115.0)+":planes=1");a.add("unsharp=3:3:"+f(sharpness/185.0)+":3:3:0");}
+        boolean detail=DetailMode.active(profiles),text=DetailMode.textual(profiles);
+        // The selected ROI must drive the tonal stretch; do not normalize the background first.
+        // Masked presentation copies keep full-image processing to retain original mask geometry.
+        boolean earlyCrop=detail&&crop!=null&&(!presentation||masks.isEmpty());
+        if(earlyCrop)a.add(rect(crop));
+        if(detail){
+            a.add("format=yuv444p");
+            if(noise>0)a.add("hqdn3d="+f(noise/28.0)+":"+f(noise/17.0)+":0.000001:0.000001");
+            if(text||normalize){a.add("normalize=smoothing=0:independence=0:strength="+(normalize?"1":"0.82"));a.add("format=yuv444p");}
+            if(brightness!=0||contrast!=0||gamma!=0)a.add("eq=brightness="+f(brightness/100.0)+":contrast="+f(Math.pow(2,contrast/100.0))+":gamma="+f(Math.pow(2,gamma/100.0)));
+            DetailMode.sharpen(a,profiles,sharpness);
+        }else{
+            if(brightness!=0||contrast!=0||gamma!=0)a.add("eq=brightness="+f(brightness/100.0)+":contrast="+f(Math.pow(2,contrast/100.0))+":gamma="+f(Math.pow(2,gamma/100.0)));
+            if(normalize)a.add("normalize=smoothing=0:independence=0:strength=1");
+            if(noise>0)a.add("hqdn3d="+f(noise/12.5)+":"+f(noise/18.75)+":0.000001:0.000001");
+            if(sharpness>0){a.add("unsharp=5:5:"+f(sharpness/85.0)+":5:5:0");a.add("cas=strength="+f(sharpness/115.0)+":planes=1");a.add("unsharp=3:3:"+f(sharpness/185.0)+":3:3:0");}
+        }
         if(gray)a.add("format=gray");
         if(presentation)for(RectF r:masks)a.add("drawbox=x=iw*"+f(r.left)+":y=ih*"+f(r.top)+":w=max(1\\,iw*"+f(r.width())+"):h=max(1\\,ih*"+f(r.height())+"):color=black:t=fill");
-        if(crop!=null)a.add(rect(crop));
+        if(crop!=null&&!earlyCrop)a.add(rect(crop));
         if(rotation==90)a.add("transpose=clock");else if(rotation==180){a.add("hflip");a.add("vflip");}else if(rotation==270)a.add("transpose=cclock");
         if(outputViewport!=null)a.add(rect(outputViewport));
         if(clip&&hdLimit)a.add("scale=w=min(1920\\,iw):h=min(1080\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2");

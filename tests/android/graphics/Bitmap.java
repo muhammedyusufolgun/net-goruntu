@@ -5,6 +5,7 @@ public final class Bitmap {
   final int w,h;final int[] p;
   private Bitmap(int w,int h){this.w=w;this.h=h;p=new int[w*h];}
   public static Bitmap createBitmap(int w,int h,Config c){return new Bitmap(w,h);}
+  public static Bitmap createBitmap(Bitmap source,int x,int y,int w,int h){Bitmap n=new Bitmap(w,h);for(int i=0;i<h;i++)System.arraycopy(source.p,(y+i)*source.w+x,n.p,i*w,w);return n;}
   public static Bitmap createScaledBitmap(Bitmap b,int w,int h,boolean f){Bitmap n=new Bitmap(w,h);for(int y=0;y<h;y++)for(int x=0;x<w;x++)n.p[y*w+x]=b.p[(y*b.h/h)*b.w+x*b.w/w];return n;}
   public int getWidth(){return w;}public int getHeight(){return h;}public Config getConfig(){return Config.ARGB_8888;}
   public Bitmap copy(Config c,boolean mutable){Bitmap b=new Bitmap(w,h);System.arraycopy(p,0,b.p,0,p.length);return b;}
