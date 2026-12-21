@@ -105,6 +105,17 @@ public final class TemporalTest {
         System.out.println("PASS SR preview, cropped video and independent geometrically enlarged reference.");
         // The source has VFR timestamps. Fixed fps and slow motion are tested independently.
         engine.temporalTranscode(source,meta,r.withTiming(.5,20),false,false,W,H,idx,new File(dir,"slow.mp4"),diag,new File(dir,"slow.tsv"),(f,l)->{});
+        Recipe wide=new Recipe(0,0,0,45,0,false,false,false,0,area,Collections.emptyList(),0,N-1,false,1,TemporalFusion.FLAG|TemporalFusion.WINDOW15);
+        String wideSummary=engine.temporalFrame(source,meta,wide,5,N,W,H,new File(dir,"wide.yuv"),diag);
+        require(wideSummary.contains("/12 kaynak kare"),"15-frame window did not use all available source candidates: "+wideSummary);
+        engine.temporalTranscode(source,meta,wide,false,false,W,H,idx,new File(dir,"wide.mp4"),diag,new File(dir,"wide.tsv"),(f,l)->{});
+        List<String> rows=Files.readAllLines(new File(dir,"wide.tsv").toPath());
+        require(rows.size()==N+1&&rows.get(6).split("\t")[4].equals("11"),"wide streamed window log incorrect");
+        final int[] scanned={0};engine.scanRaw(source,meta,1,9,W,H,(i,data)->{require(i==scanned[0]+1,"scan sequence mismatch");scanned[0]++;return true;},diag,(f,l)->{});
+        require(scanned[0]==9,"native scan length");
+        final int[] early={0};engine.scanRaw(source,meta,0,N-1,W,H,(i,data)->++early[0]<3,diag,(f,l)->{});
+        require(early[0]==3,"early stop scan");
+        System.out.println("PASS wide 15-frame stream, native source scan, early tracking stop.");
         System.out.println("PASS Android-shared temporal preview, processed and comparison streaming, retiming.");
     }
 }

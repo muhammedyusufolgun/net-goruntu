@@ -10,8 +10,11 @@ import java.util.Arrays;
  * the reverse match is consistent, and its individual samples pass a residual gate.
  */
 final class TemporalFusion {
-    static final int FLAG=1<<20, RADIUS=2, MAX_PIXELS=12_000_000;
-    static final String MODEL="motion_compensated_luma_5_v1";
+    static final int FLAG=1<<20, WINDOW9=1<<22, WINDOW15=1<<23, RADIUS=2, MAX_RADIUS=7, MAX_PIXELS=12_000_000;
+    static final String MODEL="motion_compensated_luma_adaptive_window_v2";
+    static int radius(int flags){return (flags&WINDOW15)!=0?7:(flags&WINDOW9)!=0?4:RADIUS;}
+    static int window(int flags){return radius(flags)*2+1;}
+    static int cycle(int flags){int base=flags&~(WINDOW9|WINDOW15);return (flags&WINDOW15)!=0?base:(flags&WINDOW9)!=0?base|WINDOW15:base|WINDOW9;}
     interface Check {void check() throws Exception;}
     static int size(int w,int h){
         long n=(long)w*h;
@@ -104,7 +107,7 @@ final class TemporalFusion {
     }
     static Result fuse(List<byte[]> frames,int center,int w,int h,Area roi,Check check)throws Exception{
         int n=size(w,h);
-        if(center<0||center>=frames.size()||frames.size()>2*RADIUS+1)throw new IllegalArgumentException("Geçersiz kare penceresi");
+        if(center<0||center>=frames.size()||frames.size()>2*MAX_RADIUS+1)throw new IllegalArgumentException("Geçersiz kare penceresi");
         for(byte[] f:frames)if(f.length!=n)throw new IllegalArgumentException("Geçersiz YUV kare boyutu");
         byte[] original=frames.get(center),out=original.clone();
         int l=Math.max(0,Math.min(w-1,roi.l)),t=Math.max(0,Math.min(h-1,roi.t));

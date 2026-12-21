@@ -9,9 +9,10 @@ final class AutoTune {
             NIGHT=64, CONTRAST=128, DENOISE=256, GRAY=512, NORMALIZE=1024, DEINTERLACE=2048,
             TEXT=DetailMode.TEXT, HORIZONTAL=DetailMode.HORIZONTAL, VERTICAL=DetailMode.VERTICAL;
     static final class Stats {
-        final double mean, p05,p95, edge,noise,spreadX,spreadY;final boolean nativeScale;
+        final double mean, p05,p95, edge,noise,spreadX,spreadY,diagDown,diagUp;final boolean nativeScale;
         Stats(double mean,double p05,double p95,double edge,double noise){this(mean,p05,p95,edge,noise,1.5,1.5,false);}
-        Stats(double mean,double p05,double p95,double edge,double noise,double sx,double sy,boolean nativeScale){this.mean=mean;this.p05=p05;this.p95=p95;this.edge=edge;this.noise=noise;spreadX=sx;spreadY=sy;this.nativeScale=nativeScale;}
+        Stats(double mean,double p05,double p95,double edge,double noise,double sx,double sy,boolean nativeScale){this(mean,p05,p95,edge,noise,sx,sy,nativeScale,1.5,1.5);}
+        Stats(double mean,double p05,double p95,double edge,double noise,double sx,double sy,boolean nativeScale,double dd,double du){this.mean=mean;this.p05=p05;this.p95=p95;this.edge=edge;this.noise=noise;spreadX=sx;spreadY=sy;diagDown=dd;diagUp=du;this.nativeScale=nativeScale;}
     }
     static final class Values {
         final int b,c,g,s,n; final boolean gray,norm,deint;
@@ -31,23 +32,27 @@ final class AutoTune {
         for(int i=0;i<pixels.length;i++){int y=FrameFilters.lum(pixels[i]);pixels[i]=y;hist[y]++;sum+=y;}
         for(int y=1;y<h-1;y++)for(int x=1;x<w-1;x++){int i=y*w+x;int g=(Math.abs(pixels[i-1]-pixels[i+1])+Math.abs(pixels[i-w]-pixels[i+w]))/2;grad+=g;gradients++;if(g<18){flatNoise+=Math.abs(4*pixels[i]-pixels[i-1]-pixels[i+1]-pixels[i-w]-pixels[i+w])/4.0;flat++;}}
         int lo=0,hi=255,c=0;int tail=Math.max(1,pixels.length/20);while(lo<255&&(c+=hist[lo])<tail)lo++;c=0;while(hi>0&&(c+=hist[hi])<tail)hi--;
-        double x1=0,x2=0,y1=0,y2=0;
-        for(int y=2;y<h-2;y++)for(int x=2;x<w-2;x++){int i=y*w+x;x1+=Math.abs(pixels[i+1]-pixels[i-1]);x2+=Math.abs(pixels[i+2]-pixels[i-2]);y1+=Math.abs(pixels[i+w]-pixels[i-w]);y2+=Math.abs(pixels[i+2*w]-pixels[i-2*w]);}
+        double x1=0,x2=0,y1=0,y2=0,d1=0,d2=0,u1=0,u2=0;
+        for(int y=2;y<h-2;y++)for(int x=2;x<w-2;x++){int i=y*w+x;x1+=Math.abs(pixels[i+1]-pixels[i-1]);x2+=Math.abs(pixels[i+2]-pixels[i-2]);y1+=Math.abs(pixels[i+w]-pixels[i-w]);y2+=Math.abs(pixels[i+2*w]-pixels[i-2*w]);d1+=Math.abs(pixels[i+w+1]-pixels[i-w-1]);d2+=Math.abs(pixels[i+2*w+2]-pixels[i-2*w-2]);u1+=Math.abs(pixels[i-w+1]-pixels[i+w-1]);u2+=Math.abs(pixels[i-2*w+2]-pixels[i+2*w-2]);}
         return new Stats(sum/Math.max(1,pixels.length),lo,hi,grad/Math.max(1,gradients),flatNoise/Math.max(1,flat),
-                         x1>100?x2/x1:1.5,y1>100?y2/y1:1.5,scale==1f);
+                         x1>100?x2/x1:1.5,y1>100?y2/y1:1.5,scale==1f,d1>100?d2/d1:1.5,u1>100?u2/u1:1.5);
     }
     /** Relative edge-spread cue, not a measurement of the physical PSF. Keep
      * explicit single-axis choices; auto/both picks the dominant axis if evident. */
     static int resolveProfiles(Stats st,int flags){
         if(!DetailMode.active(flags))return flags;
         int direction=flags&(HORIZONTAL|VERTICAL);
-        if(direction==0){
-            if(st.spreadX-st.spreadY>.055)flags|=DetailMode.MODEL_X;
+        if(direction==0&&DetailMode.diagonal(flags)==0){
+            // Prefer a diagonal only with a clear directional asymmetry in native samples.
+            // Otherwise retain conventional horizontal/vertical or isotropic model.
+            if(st.nativeScale&&st.noise<12&&st.diagDown-st.diagUp>.19&&st.diagDown>Math.max(st.spreadX,st.spreadY)+.10)flags|=DetailMode.DIAG_DOWN;
+            else if(st.nativeScale&&st.noise<12&&st.diagUp-st.diagDown>.19&&st.diagUp>Math.max(st.spreadX,st.spreadY)+.10)flags|=DetailMode.DIAG_UP;
+            else if(st.spreadX-st.spreadY>.055)flags|=DetailMode.MODEL_X;
             else if(st.spreadY-st.spreadX>.055)flags|=DetailMode.MODEL_Y;
         }
         if((flags&DetailMode.BLUR_MASK)==0){
             int axes=DetailMode.axes(flags);
-            double max=axes==HORIZONTAL?st.spreadX:axes==VERTICAL?st.spreadY:Math.max(st.spreadX,st.spreadY);
+            int diag=DetailMode.diagonal(flags);double max=diag==1?st.diagDown:diag==-1?st.diagUp:axes==HORIZONTAL?st.spreadX:axes==VERTICAL?st.spreadY:Math.max(st.spreadX,st.spreadY);
             flags|=st.nativeScale&&st.noise<10&&max>1.82?DetailMode.BLUR7:st.nativeScale&&st.noise<15&&max>1.66?DetailMode.BLUR5:DetailMode.BLUR3;
         }
         return flags;

@@ -18,7 +18,7 @@ import java.util.zip.*;
 
 /** Private case workspace, byte-for-byte import, hash chained and device-signed audit entries. */
 final class EvidenceCase {
-    static final String VERSION="3.2.0";
+    static final String VERSION="3.3.0";
     final Context context; final File dir,source,diagnostic,metadata,indexBin,indexTsv,audit,engineVersion,publicKey;
     final String id,name; String operator; String sha256="",sha512="",head="GENESIS"; long sourceBytes=0; int seq=0;
     final PrivateKey signing; final String certificatePem;
@@ -62,6 +62,36 @@ final class EvidenceCase {
     }
     static void zipFile(ZipOutputStream z,File f,String name,FfEngine engine)throws Exception {z.putNextEntry(new ZipEntry(name));try(InputStream in=new FileInputStream(f)){byte[] b=new byte[1024*1024];int n;while((n=in.read(b))!=-1){engine.check();z.write(b,0,n);}}z.closeEntry();}
     static void zipText(ZipOutputStream z,String name,String s)throws IOException{z.putNextEntry(new ZipEntry(name));z.write(s.getBytes(StandardCharsets.UTF_8));z.closeEntry();}
+    /** Persist a compact verification record without retaining the source/MP4.
+     * The exact signed manifest hashes the audit, metadata and frame log. */
+    File verificationReceipt(File mp4,JSONObject exported,JSONObject details,FfEngine engine)throws Exception{
+        File history=new File(context.getFilesDir(),"verification");
+        if(!history.isDirectory()&&!history.mkdirs())throw new IOException("Doğrulama klasörü oluşturulamadı.");
+        String name="Net-Goruntu-Dogrulama-"+id+"-"+System.currentTimeMillis()+".zip";
+        File result=new File(history,name),tmp=new File(history,name+".tmp");
+        LinkedHashMap<String,File> files=new LinkedHashMap<>();
+        files.put("audit.jsonl",audit);files.put("source-metadata.json",metadata);files.put("frames.tsv",indexTsv);
+        files.put("engine-version.txt",engineVersion);files.put("public-key.pem",publicKey);
+        File verified=new File(dir,"export-video-metadata.json");if(verified.isFile())files.put("output-metadata.json",verified);
+        File temporal=new File(dir,"export-video-temporal.tsv");
+        if(details.has("temporal_log")&&temporal.isFile())files.put("temporal.tsv",temporal);
+        JSONObject hashes=new JSONObject();for(Map.Entry<String,File> e:files.entrySet())hashes.put(e.getKey(),digest(e.getValue(),engine,null));
+        JSONObject manifest=new JSONObject().put("schema","netgoruntu-verification-v1").put("version",VERSION).put("case_id",id)
+                .put("source_reference",new JSONObject().put("name",this.name).put("bytes",sourceBytes).put("sha256",sha256).put("sha512",sha512))
+                .put("output",exported).put("output_filename_suggestion",mp4.getName()).put("processing",details).put("files",hashes)
+                .put("audit_head_sha256",head).put("audit_entries",seq).put("created_device_utc",java.time.Instant.now().toString())
+                .put("limits","Device-signed tamper-evident snapshot, not trusted timestamp or examiner identity. Original and MP4 are external references. H.264/AAC output is lossy. No character prediction or generative AI.");
+        String payload=manifest.toString(2);
+        try{
+            try(FileOutputStream f=new FileOutputStream(tmp);ZipOutputStream z=new ZipOutputStream(f)){
+                zipText(z,"manifest.json",payload);zipText(z,"manifest.sig.base64",sign(payload.getBytes(StandardCharsets.UTF_8)));
+                for(Map.Entry<String,File> e:files.entrySet())zipFile(z,e.getValue(),e.getKey(),engine);
+                zipText(z,"VERIFY.txt","Verify SHA-256/SHA-512 of source reference, MP4 and files; verify SHA256withECDSA signature of exact UTF-8 manifest with public-key.pem. Audit is chained from GENESIS. Local clock is not independent trusted time.\n");
+                z.finish();f.getFD().sync();
+            }
+            if(!tmp.renameTo(result))throw new IOException("Doğrulama kaydı saklanamadı.");return result;
+        }finally{if(tmp.exists())tmp.delete();}
+    }
     void comparisonPdf(File f,Bitmap original,Bitmap enhanced,Recipe recipe,int frame,String pts,String note)throws Exception{
         PdfDocument pdf=new PdfDocument();PdfDocument.Page page=pdf.startPage(new PdfDocument.PageInfo.Builder(595,842,1).create());Canvas c=page.getCanvas();Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);p.setColor(Color.rgb(15,37,65));p.setTextSize(19);p.setTypeface(Typeface.DEFAULT_BOLD);c.drawText("NET GÖRÜNTÜ | Kare inceleme",32,42,p);p.setTextSize(10);p.setTypeface(Typeface.DEFAULT);c.drawText("Kare "+(frame+1)+"  •  PTS "+pts+"  •  "+VERSION,32,62,p);
         c.drawText("ORİJİNAL ÇÖZÜLEN KARE",32,90,p);c.drawText("İŞLENMİŞ TÜREV",305,90,p);drawFit(c,original,new RectF(32,100,290,306),p);drawFit(c,enhanced,new RectF(305,100,563,306),p);

@@ -55,6 +55,15 @@ final class SuperResolution {
                     a*(tmp[Math.max(0,y-2)*w+x]+tmp[Math.min(h-1,y+2)*w+x]);
         }
     }
+    static void opticalBlur(float[] src,float[] dest,float[] tmp,int w,int h,int sx,int sy,int diagonal,int strength){
+        if(diagonal==0){blur(src,dest,tmp,w,h,sx,sy);return;}
+        float a=.085f*strength/100f,b=.24f*strength/100f,c=1-2*a-2*b;
+        for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+            int i=y*w+x;
+            dest[i]=c*src[i]+b*(src[clamp(y-diagonal,0,h-1)*w+clamp(x-1,0,w-1)]+src[clamp(y+diagonal,0,h-1)*w+clamp(x+1,0,w-1)])+
+                    a*(src[clamp(y-2*diagonal,0,h-1)*w+clamp(x-2,0,w-1)]+src[clamp(y+2*diagonal,0,h-1)*w+clamp(x+2,0,w-1)]);
+        }
+    }
     static final class Observations {
         final int[] indices;final float[] area,value,weight;int n;
         Observations(int capacity){indices=new int[capacity*9];area=new float[capacity*9];value=new float[capacity];weight=new float[capacity];}
@@ -105,7 +114,7 @@ final class SuperResolution {
         if(strength==0||frames.size()<2)return new TemporalFusion.Result(out,fused.accepted,fused.totalTiles,fused.changed,0,0,0,2);
         byte[] ref=frames.get(center);
         int optical=(int)Math.round(strength*(.65+.0875*(DetailMode.blurSize(profiles)-3)));
-        int axes=DetailMode.axes(profiles),optX=(axes&DetailMode.HORIZONTAL)!=0?optical:0,optY=(axes&DetailMode.VERTICAL)!=0?optical:0;
+        int diagonal=DetailMode.diagonal(profiles),axes=DetailMode.axes(profiles),optX=(axes&DetailMode.HORIZONTAL)!=0?optical:0,optY=(axes&DetailMode.VERTICAL)!=0?optical:0;
         int sxCount=0,syCount=0,restored=0;
         int l=clamp(roi.l,0,w-1),t=clamp(roi.t,0,h-1),r=clamp(roi.r,l+1,w),b=clamp(roi.b,t+1,h);
         int tile=Math.max(24,(int)Math.ceil(Math.sqrt((long)(r-l)*(b-t)/144.0)));
@@ -160,10 +169,10 @@ final class SuperResolution {
             }
             int iterations=(r-l)*(b-t)<=20000?10:6;
             for(int it=0;it<iterations;it++){
-                blur(estimate,pred,tmp,pw,ph,optX,optY);
+                opticalBlur(estimate,pred,tmp,pw,ph,optX,optY,diagonal,optical);
                 obs.accumulate(pred,grad,cov,it==0);
-                blur(grad,smooth,tmp,pw,ph,optX,optY);
-                if(it==0)blur(cov,den,tmp,pw,ph,optX,optY);
+                opticalBlur(grad,smooth,tmp,pw,ph,optX,optY,diagonal,optical);
+                if(it==0)opticalBlur(cov,den,tmp,pw,ph,optX,optY,diagonal,optical);
                 for(int y=1;y<ph-1;y++)for(int x=1;x<pw-1;x++){
                     int i=y*pw+x;if(den[i]<.12f){pred[i]=initial[i];continue;}
                     float reg=.018f+(noise/100f)*.09f;

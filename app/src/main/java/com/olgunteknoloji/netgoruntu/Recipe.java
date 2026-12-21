@@ -7,7 +7,7 @@ import java.util.*;
 /** Non-destructive, immutable processing recipe; exact FFmpeg filter strings are exported. */
 final class Recipe {
     final int brightness,contrast,gamma,sharpness,noise,rotation; final boolean gray,normalize,deinterlace;
-    final RectF crop,outputViewport; final ArrayList<RectF> masks; final int first,last; final boolean hdLimit; final double speed; final int profiles,frameRate;
+    final RectF crop,outputViewport; final Perspective perspective; final ArrayList<RectF> masks; final int first,last; final boolean hdLimit; final double speed; final int profiles,frameRate;
     Recipe(int b,int c,int g,int s,int n,boolean gray,boolean norm,boolean deint,int rot,RectF area,List<RectF> masks,int first,int last,boolean hd){
         this(b,c,g,s,n,gray,norm,deint,rot,area,masks,first,last,hd,1.0,0);
     }
@@ -18,18 +18,23 @@ final class Recipe {
         this(b,c,g,s,n,gray,norm,deint,rot,area,masks,first,last,hd,speed,profiles,viewport,0);
     }
     Recipe(int b,int c,int g,int s,int n,boolean gray,boolean norm,boolean deint,int rot,RectF area,List<RectF> masks,int first,int last,boolean hd,double speed,int profiles,RectF viewport,int fps){
+        this(b,c,g,s,n,gray,norm,deint,rot,area,masks,first,last,hd,speed,profiles,viewport,fps,null);
+    }
+    Recipe(int b,int c,int g,int s,int n,boolean gray,boolean norm,boolean deint,int rot,RectF area,List<RectF> masks,int first,int last,boolean hd,double speed,int profiles,RectF viewport,int fps,Perspective perspective){
+        this.perspective=perspective;
         outputViewport=viewport==null?null:new RectF(viewport);frameRate=PlaybackTiming.rate(fps);
         brightness=b;contrast=c;gamma=g;sharpness=s;noise=n;this.gray=gray;normalize=norm;deinterlace=deint;rotation=rot;crop=area==null?null:new RectF(area);this.masks=new ArrayList<>();for(RectF r:masks)this.masks.add(new RectF(r));this.first=first;this.last=last;hdLimit=hd;this.speed=PlaybackTiming.speed(speed);this.profiles=profiles;
     }
     Recipe withViewport(RectF viewport){
-        return new Recipe(brightness,contrast,gamma,sharpness,noise,gray,normalize,deinterlace,rotation,crop,masks,first,last,hdLimit,speed,profiles,viewport,frameRate);
+        return new Recipe(brightness,contrast,gamma,sharpness,noise,gray,normalize,deinterlace,rotation,crop,masks,first,last,hdLimit,speed,profiles,viewport,frameRate,perspective);
     }
     Recipe withHdLimit(){
-        return new Recipe(brightness,contrast,gamma,sharpness,noise,gray,normalize,deinterlace,rotation,crop,masks,first,last,true,speed,profiles,outputViewport,frameRate);
+        return new Recipe(brightness,contrast,gamma,sharpness,noise,gray,normalize,deinterlace,rotation,crop,masks,first,last,true,speed,profiles,outputViewport,frameRate,perspective);
     }
     Recipe withTiming(double speed,int fps){
-        return new Recipe(brightness,contrast,gamma,sharpness,noise,gray,normalize,deinterlace,rotation,crop,masks,first,last,hdLimit,speed,profiles,outputViewport,fps);
+        return new Recipe(brightness,contrast,gamma,sharpness,noise,gray,normalize,deinterlace,rotation,crop,masks,first,last,hdLimit,speed,profiles,outputViewport,fps,perspective);
     }
+    Recipe withPerspective(Perspective p){return new Recipe(brightness,contrast,gamma,sharpness,noise,gray,normalize,deinterlace,rotation,crop,masks,first,last,hdLimit,speed,profiles,outputViewport,frameRate,p);}
     /** Geometry and playback speed are shared for a fair comparison; no enhancement or mask is applied. */
     Recipe reference(){
         return new Recipe(0,0,0,0,0,false,false,false,rotation,crop,Collections.emptyList(),first,last,hdLimit,speed,0,null,frameRate);
@@ -41,6 +46,8 @@ final class Recipe {
     }
     boolean temporalRequested(){return (profiles&TemporalFusion.FLAG)!=0;}
     boolean temporalEnabled(){return temporalRequested();}
+    int temporalRadius(){return TemporalFusion.radius(profiles);}
+    int temporalWindow(){return temporalEnabled()?TemporalFusion.window(profiles):1;}
     boolean superEnabled(){return temporalEnabled()&&(profiles&SuperResolution.FLAG)!=0;}
     int sampleScale(){return superEnabled()?2:1;}
     static int evenFloor(float v,int dimension){return ((int)Math.floor((v*(double)dimension+.001)/2))*2;}
@@ -49,7 +56,7 @@ final class Recipe {
         int x=Math.max(0,Math.min(w-2,evenFloor(crop.left,w))),y=Math.max(0,Math.min(h-2,evenFloor(crop.top,h)));
         int cw=Math.max(2,Math.min((w-x)&~1,evenFloor(crop.width(),w))),ch=Math.max(2,Math.min((h-y)&~1,evenFloor(crop.height(),h)));
         return new Recipe(brightness,contrast,gamma,sharpness,noise,gray,normalize,deinterlace,rotation,
-            new RectF(x/(float)w,y/(float)h,(x+cw)/(float)w,(y+ch)/(float)h),masks,first,last,hdLimit,speed,profiles,outputViewport,frameRate);
+            new RectF(x/(float)w,y/(float)h,(x+cw)/(float)w,(y+ch)/(float)h),masks,first,last,hdLimit,speed,profiles,outputViewport,frameRate,perspective);
     }
     String temporalComparisonGraph(boolean presentation,String timing){
         // Both raw center and reconstructed frame have identical timestamp and geometry.
@@ -91,6 +98,7 @@ final class Recipe {
         if(gray)a.add("format=gray");
         if(presentation)for(RectF r:masks)a.add("drawbox=x=iw*"+f(r.left)+":y=ih*"+f(r.top)+":w=max(1\\,iw*"+f(r.width())+"):h=max(1\\,ih*"+f(r.height())+"):color=black:t=fill");
         if(crop!=null&&!earlyCrop)a.add(rect(crop));
+        if(perspective!=null){a.add("format=yuv444p");a.add(perspective.graph());}
         if(rotation==90)a.add("transpose=clock");else if(rotation==180){a.add("hflip");a.add("vflip");}else if(rotation==270)a.add("transpose=cclock");
         if(outputViewport!=null)a.add(rect(outputViewport));
         if(clip&&hdLimit)a.add("scale=w=min(1920\\,iw):h=min(1080\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2");
@@ -98,8 +106,8 @@ final class Recipe {
         return a.isEmpty()?"null":String.join(",",a);
     }
     JSONObject json() throws JSONException {
-        JSONObject j=new JSONObject().put("brightness",brightness).put("contrast",contrast).put("gamma",gamma).put("sharpness",sharpness).put("noise_reduction",noise).put("grayscale",gray).put("normalize",normalize).put("deinterlace",deinterlace).put("rotation_clockwise",rotation).put("start_frame_zero_based",first).put("end_frame_inclusive_zero_based",last).put("limit_1080p",hdLimit).put("speed",speed).put("base_frame_rate",frameRate).put("timing_mode",frameRate==0?"source_timestamps":"sequential_source_frames").put("selected_profiles",profiles).put("blur_model",superEnabled()?"pixel_footprint_and_bounded_optical_psf":DetailMode.active(profiles)?"regularized_triangular_psf":"none").put("blur_model_width_px",!superEnabled()&&DetailMode.active(profiles)?DetailMode.blurSize(profiles):0).put("blur_hint_px",DetailMode.active(profiles)?DetailMode.blurSize(profiles):0).put("blur_model_direction",DetailMode.active(profiles)?DetailMode.directionLabel(profiles):"none").put("temporal_requested",temporalRequested()).put("temporal_model",temporalEnabled()?TemporalFusion.MODEL:"none").put("temporal_window_max",temporalEnabled()?5:1).put("temporal_pts_resolution_us",temporalEnabled()?100:0).put("temporal_luma_only",temporalEnabled()).put("super_resolution_model",superEnabled()?SuperResolution.MODEL:"none").put("reconstruction_grid_scale",sampleScale()).put("resolved_direction_both_honored",true).put("temporal_pre_deinterlace",temporalEnabled()&&deinterlace).put("generative_ai",false).put("preview_filtergraph",graph(false,false,false)).put("mp4_filtergraph_unmasked",graph(false,true,!temporalEnabled())).put("mp4_filtergraph_presentation",graph(true,true,!temporalEnabled()));
-        if(crop!=null)j.put("crop_normalized",rectJson(crop));if(outputViewport!=null)j.put("output_viewport_normalized",rectJson(outputViewport));
+        JSONObject j=new JSONObject().put("brightness",brightness).put("contrast",contrast).put("gamma",gamma).put("sharpness",sharpness).put("noise_reduction",noise).put("grayscale",gray).put("normalize",normalize).put("deinterlace",deinterlace).put("rotation_clockwise",rotation).put("start_frame_zero_based",first).put("end_frame_inclusive_zero_based",last).put("limit_1080p",hdLimit).put("speed",speed).put("base_frame_rate",frameRate).put("timing_mode",frameRate==0?"source_timestamps":"sequential_source_frames").put("selected_profiles",profiles).put("blur_model",superEnabled()?"pixel_footprint_and_bounded_optical_psf":DetailMode.active(profiles)?"regularized_triangular_psf":"none").put("blur_model_width_px",!superEnabled()&&DetailMode.active(profiles)?DetailMode.blurSize(profiles):0).put("blur_hint_px",DetailMode.active(profiles)?DetailMode.blurSize(profiles):0).put("blur_model_direction",DetailMode.active(profiles)?DetailMode.directionLabel(profiles):"none").put("temporal_requested",temporalRequested()).put("temporal_model",temporalEnabled()?TemporalFusion.MODEL:"none").put("temporal_window_max",temporalWindow()).put("temporal_pts_resolution_us",temporalEnabled()?100:0).put("temporal_luma_only",temporalEnabled()).put("super_resolution_model",superEnabled()?SuperResolution.MODEL:"none").put("reconstruction_grid_scale",sampleScale()).put("resolved_direction_both_honored",true).put("temporal_pre_deinterlace",temporalEnabled()&&deinterlace).put("generative_ai",false).put("preview_filtergraph",graph(false,false,false)).put("mp4_filtergraph_unmasked",graph(false,true,!temporalEnabled())).put("mp4_filtergraph_presentation",graph(true,true,!temporalEnabled()));
+        if(perspective!=null)j.put("perspective_normalized_tl_tr_br_bl",perspective.json());if(crop!=null)j.put("crop_normalized",rectJson(crop));if(outputViewport!=null)j.put("output_viewport_normalized",rectJson(outputViewport));
         JSONArray m=new JSONArray();for(RectF r:masks)m.put(rectJson(r));j.put("presentation_masks_normalized",m);return j;
     }
     static JSONObject rectJson(RectF r)throws JSONException{return new JSONObject().put("left",r.left).put("top",r.top).put("right",r.right).put("bottom",r.bottom);}

@@ -1,6 +1,17 @@
-# Net Görüntü – Video Çözümleyici 3.2.0
+# Net Görüntü – Video Çözümleyici 3.3.0
 
 Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır; internet izni yoktur.
+
+## 3.3.0 hedef ve kaynak odaklı çözümleme
+- Netlik, Plaka, Çözümleme ve manuel hedefleri korunarak çok kare penceresi 5 → 9 → 15 → 5 yapılabilir; seçilen pencere önizleme, oynatma, kaydetme, reçete ve kare günlüğünde aynı kullanılır. Bellek sınırı aşılırsa hata gösterilir; pencere küçültülebilir. Daha çok kare her zaman daha çok ayrıntı değildir.
+- Çapraz 45°/135° iz için toplam katsayısı bir olan, düzenlileştirilmiş yönlü ters filtre ve 2× rekonstrüksiyonda uygun yönlü optik yaklaşım. Otomatik yön tahmini yalnız belirgin kenar ipuçlarında; manuel yön öncelikli. Optik defokus veya hareket PSF'sinin kesin ölçümü değildir.
+- Plaka adayı bul: parlak, dikdörtgen, yazı benzeri bölgelerde kenar/ton ipuçlarıyla aday önerir, kullanıcı onaylar. Nesne tanıma, plaka OCR veya güvenilirlik yüzdesi değildir; yanlış/eksik aday mümkündür. Koyu ve eğik plakalar elle seçilebilir.
+- Perspektif: Plaka hedefinde önce alan seç, sonra dört köşeyi sol üst, sağ üst, sağ alt, sol alt sırasıyla orijinal üzerinde seç. Geçerli konveks dörtgen için kaynak piksel örneklerinden sabit homografi; orijinal karşılaştırma tarafı dönüşmez. Tüm videoya sabit uygulanır; geometrik hedef takibi değildir. Kaydırılan/kaldırılan crop ile dönüşüm kaldırılır.
+- Net kare ara: tüm sahnede ±15, ±150 veya tüm video; ROI olduğunda ±15, ilerideki 150 veya kalan video. Native çözünürlükte akış taraması, gürültüye duyarlı kenar metriği, doğrulanmış yerel hedef takibi ve başlangıç bölgesi tutarlılığı. Takip belirsizleşirse durur; diğer hedefi aramaz. Uzun arama ve 15 kare işlemi ağır olabilir.
+- Karşılaştırmada işlenen görüntüyü kaynak boyutuna indirerek aynı ölçekli piksel farkı, kenar enerjisi ve uç ton oranı gösterilir. Bunlar netlik/okunabilirlik kanıtı değil, artefakt ipuçlarıdır. Maske veya perspektif değişiminde piksel metrikleri uygulanmaz.
+- Filtre oynatım sırasında değiştirilirse son konum korunarak yeni önizleme hazırlanır ve otomatik yeniden oynatılır. Gerçek zamanlı kesintisiz filtreleme değildir; yeniden kodlama beklenir.
+- MP4 kaydetme sonrası kaynak hash SHA-256/512 tekrar doğrulanır, çıktı hashleri, tam reçete, motor sürümü, indeks, metadata ve imzalı audit/temporal log içeren küçük doğrulama ZIP'i uygulama özel dosyalarına saklanır. Kullanıcı ayrı belge olarak dışa aktarabilir veya daha sonra Kaydet'e uzun basabilir (video açıkken). Orijinal veya MP4 pakette çoğaltılmaz; imzalı kayıt dış zaman damgası veya değişmez arşiv değildir. Bu kayıtlar vaka metadata'sı içerir; cihazda korunmalı ve ayrı olarak saklanmalıdır.
+- Karşılaştırma, kaynak bütünlüğü, geniş pencere, native tarama, sentetik dikdörtgen yazı adayı, çapraz çekirdek, perspektif ve önceki filtre regresyon testleri bulunur. Gerçek CCTV/telefon testleri ayrıca gereklidir.
 
 ## 3.2.0 hedefe göre inceleme
 - Netlik, Plaka ve Çözümleme hedefleri tek dokunuşta ayrı başlangıç reçetelerini yükler; eski filtreler ve ince ayar ofsetleri üst üste birikmez. Her hedefte ilgili filtre ve kısayollar bulunur.
@@ -84,7 +95,7 @@ Uzantı tek başına codec uyumluluğunu garanti etmez. Özel/şifreli NVR varya
 
 ## Kaynak bütünlüğü ve teknik sınırlar
 
-Orijinal URI yalnızca okunur. Geçici çalışma kopyasının SHA-256/SHA-512 değerleri ve kaynak metadata bilgileri yerel olarak hesaplanır; görüntü işlemleri türev karelerde yapılır. Geçici teknik işlem günlüğü inceleyen kimliği istemez, cihaz saatini kullanır ve nitelikli zaman damgası veya bağımsız adli doğrulama sağlamaz. MP4 çıktısı yeniden kodlanır ve kayıplıdır; kare sayısı yeniden çözülerek kontrol edilir. Çıktının SHA-256/SHA-512 değeri ve işlem reçetesi geçici kayıt içinde tutulur. Rapor/delil paketi kullanıcı arayüzü kapalıdır; nitelikli ve kalıcı delil zinciri paketinin yerine geçmez.
+Orijinal URI yalnızca okunur. Geçici çalışma kopyasının SHA-256/SHA-512 değerleri ve kaynak metadata bilgileri yerel olarak hesaplanır; görüntü işlemleri türev karelerde yapılır. Geçici teknik işlem günlüğü inceleyen kimliği istemez, cihaz saatini kullanır ve nitelikli zaman damgası veya bağımsız adli doğrulama sağlamaz. MP4 çıktısı yeniden kodlanır ve kayıplıdır; kare sayısı yeniden çözülerek kontrol edilir. Çıktının SHA-256/SHA-512 değeri ve işlem reçetesi geçici kayıt içinde tutulur. Rapor/delil paketi için ayrı ekran yoktur; 3.3 ile Kaydet sonrası küçük imzalı doğrulama kaydı dışa aktarılabilir. Bağımsız nitelikli zaman damgası ve delil zinciri arşivi yerine geçmez.
 
 ## Derleme
 

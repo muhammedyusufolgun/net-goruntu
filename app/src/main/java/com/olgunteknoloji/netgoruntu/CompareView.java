@@ -5,10 +5,13 @@ import android.graphics.*;
 import android.view.*;
 
 final class CompareView extends View {
-    interface Listener { void region(RectF region); void zoomChanged(float zoom); }
+    interface Listener { void region(RectF region); void zoomChanged(float zoom); void perspective(float[] points); }
     Bitmap original, enhanced; int mode=1; float zoom=1,panX=0,panY=0; boolean selecting=false,presentation=false,temporal=false,superSample=false,pixelMode=false; float startX,startY,lastX,lastY; RectF drag; Listener listener;
+    boolean perspectiveSelecting=false; int pointCount=0; final float[] points=new float[8];
+    void beginPerspective(){selecting=false;drag=null;perspectiveSelecting=true;pointCount=0;invalidate();}
+    void cancelPerspective(){perspectiveSelecting=false;pointCount=0;invalidate();}
     final Paint image=new Paint(Paint.FILTER_BITMAP_FLAG), overlay=new Paint(Paint.ANTI_ALIAS_FLAG); final ScaleGestureDetector scale;
-    CompareView(Context c){super(c);setBackgroundColor(Color.rgb(14,29,48));scale=new ScaleGestureDetector(c,new ScaleGestureDetector.SimpleOnScaleGestureListener(){public boolean onScale(ScaleGestureDetector d){if(!selecting){setZoom(zoom*d.getScaleFactor());return true;}return false;}});scale.setQuickScaleEnabled(false);setContentDescription("Video karesi. İki parmakla yakınlaştırma, sürükleyerek kaydırma.");}
+    CompareView(Context c){super(c);setBackgroundColor(Color.rgb(14,29,48));scale=new ScaleGestureDetector(c,new ScaleGestureDetector.SimpleOnScaleGestureListener(){public boolean onScale(ScaleGestureDetector d){if(!selecting&&!perspectiveSelecting){setZoom(zoom*d.getScaleFactor());return true;}return false;}});scale.setQuickScaleEnabled(false);setContentDescription("Video karesi. İki parmakla yakınlaştırma, sürükleyerek kaydırma.");}
     void setImages(Bitmap a,Bitmap b,boolean reset){original=a;enhanced=b;if(reset)resetZoom();invalidate();}
     void setMode(int m){mode=m;invalidate();}
     Viewport viewport(){return new Viewport(zoom,panX,panY);}
@@ -37,7 +40,19 @@ final class CompareView extends View {
             if(vertical)c.drawLine(0,h,getWidth(),h,overlay);else c.drawLine(w,0,w,getHeight(),overlay);
             tag(c,"ORİJİNAL",10,0);tag(c,processedTag,x+10,y);
         }else{c.drawBitmap(mode==0?original:b,null,r,image);tag(c,mode==0?"ORİJİNAL":processedTag,10,0);}
+        if(perspectiveSelecting){overlay.setColor(0xff38bdf8);overlay.setStrokeWidth(3);
+            for(int i=0;i<pointCount;i++){float x=r.left+points[i*2]*r.width(),y=r.top+points[i*2+1]*r.height();c.drawCircle(x,y,6,overlay);if(i>0)c.drawLine(r.left+points[2*i-2]*r.width(),r.top+points[2*i-1]*r.height(),x,y,overlay);}
+            tag(c,"Köşe "+(pointCount+1)+"/4",10,getHeight()-45);
+        }
         if(drag!=null){overlay.setColor(0x3338bdf8);overlay.setStyle(Paint.Style.FILL);c.drawRect(drag,overlay);overlay.setColor(0xff38bdf8);overlay.setStyle(Paint.Style.STROKE);overlay.setStrokeWidth(3);c.drawRect(drag,overlay);overlay.setStyle(Paint.Style.FILL);}
     }
-    @Override public boolean onTouchEvent(android.view.MotionEvent e){if(original==null)return false;getParent().requestDisallowInterceptTouchEvent(true);if(!selecting)scale.onTouchEvent(e);float x=e.getX(),y=e.getY();switch(e.getActionMasked()){case MotionEvent.ACTION_DOWN:startX=lastX=x;startY=lastY=y;if(selecting)drag=new RectF(x,y,x,y);return true;case MotionEvent.ACTION_POINTER_UP:if(e.getPointerCount()>1){int keep=e.getActionIndex()==0?1:0;lastX=e.getX(keep);lastY=e.getY(keep);}return true;case MotionEvent.ACTION_MOVE:if(selecting){drag=new RectF(Math.min(startX,x),Math.min(startY,y),Math.max(startX,x),Math.max(startY,y));invalidate();}else if(!scale.isInProgress()&&e.getPointerCount()==1){applyViewport(viewport().drag(x-lastX,y-lastY,paneWidth(),paneHeight(),original.getWidth(),original.getHeight()));}lastX=x;lastY=y;return true;case MotionEvent.ACTION_UP:case MotionEvent.ACTION_CANCEL:if(selecting&&drag!=null&&e.getActionMasked()==MotionEvent.ACTION_UP){RectF r=imageRect();RectF d=new RectF(drag);if(d.intersect(r)&&d.width()>12&&d.height()>12&&listener!=null){listener.region(new RectF((d.left-r.left)/r.width(),(d.top-r.top)/r.height(),(d.right-r.left)/r.width(),(d.bottom-r.top)/r.height()));}}drag=null;selecting=false;invalidate();getParent().requestDisallowInterceptTouchEvent(false);performClick();return true;default:return true;}} @Override public boolean performClick(){super.performClick();return true;}
+    @Override public boolean onTouchEvent(android.view.MotionEvent e){if(original==null)return false;getParent().requestDisallowInterceptTouchEvent(true);float x=e.getX(),y=e.getY();
+        if(perspectiveSelecting){
+            if(e.getActionMasked()==MotionEvent.ACTION_UP){RectF r=imageRect();if(r.contains(x,y)&&r.width()>0&&r.height()>0){points[pointCount*2]=(x-r.left)/r.width();points[pointCount*2+1]=(y-r.top)/r.height();pointCount++;
+                if(pointCount==4){float[] p=points.clone();cancelPerspective();if(listener!=null)listener.perspective(p);}invalidate();}
+                getParent().requestDisallowInterceptTouchEvent(false);}
+            else if(e.getActionMasked()==MotionEvent.ACTION_CANCEL){getParent().requestDisallowInterceptTouchEvent(false);}
+            return true;
+        }
+        if(!selecting)scale.onTouchEvent(e);switch(e.getActionMasked()){case MotionEvent.ACTION_DOWN:startX=lastX=x;startY=lastY=y;if(selecting)drag=new RectF(x,y,x,y);return true;case MotionEvent.ACTION_POINTER_UP:if(e.getPointerCount()>1){int keep=e.getActionIndex()==0?1:0;lastX=e.getX(keep);lastY=e.getY(keep);}return true;case MotionEvent.ACTION_MOVE:if(selecting){drag=new RectF(Math.min(startX,x),Math.min(startY,y),Math.max(startX,x),Math.max(startY,y));invalidate();}else if(!scale.isInProgress()&&e.getPointerCount()==1){applyViewport(viewport().drag(x-lastX,y-lastY,paneWidth(),paneHeight(),original.getWidth(),original.getHeight()));}lastX=x;lastY=y;return true;case MotionEvent.ACTION_UP:case MotionEvent.ACTION_CANCEL:if(selecting&&drag!=null&&e.getActionMasked()==MotionEvent.ACTION_UP){RectF r=imageRect();RectF d=new RectF(drag);if(d.intersect(r)&&d.width()>12&&d.height()>12&&listener!=null){listener.region(new RectF((d.left-r.left)/r.width(),(d.top-r.top)/r.height(),(d.right-r.left)/r.width(),(d.bottom-r.top)/r.height()));}}drag=null;selecting=false;invalidate();getParent().requestDisallowInterceptTouchEvent(false);performClick();return true;default:return true;}} @Override public boolean performClick(){super.performClick();return true;}
 }

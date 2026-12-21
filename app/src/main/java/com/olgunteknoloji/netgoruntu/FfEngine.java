@@ -105,7 +105,7 @@ final class FfEngine {
         run(ffmpeg,a,diag,l->{if(l.startsWith("frame=")){double v=numeric(l.substring(6).trim());if(Double.isFinite(v))progress.update(Math.min(.99,v/Math.max(1,totalFrames)),"MP4 kodlanıyor • "+Math.round(v)+"/"+totalFrames+" kare");}},false);
         if(out.length()==0)throw new IOException("MP4 oluşturulamadı.");return a;
     }
-    /** Raw decoder pipe owns one bounded five-frame window, not a disk-backed image sequence. */
+    /** Raw decoder pipe owns one bounded configurable frame window, not a disk-backed image sequence. */
     Process launch(List<String> args)throws IOException{
         ArrayList<String> cmd=new ArrayList<>();cmd.add(ffmpeg.getAbsolutePath());cmd.addAll(args);
         ProcessBuilder b=new ProcessBuilder(cmd);b.environment().put("LC_ALL","C");b.environment().put("LANG","C");
@@ -129,6 +129,19 @@ final class FfEngine {
     void readRaw(InputStream in,byte[] buf)throws Exception{
         int at=0;while(at<buf.length){check();int n=in.read(buf,at,buf.length-at);if(n<0)throw new EOFException("Çok kare kaynak dizisi eksik.");if(n>0)at+=n;}
     }
+    interface RawFrame { boolean accept(int frame,byte[] bytes)throws Exception; }
+    void scanRaw(File source,Meta m,int lo,int hi,int w,int h,RawFrame visitor,File diag,Progress progress)throws Exception{
+        int size=TemporalFusion.size(w,h);check();
+        Process p=launch(rawArgs(source,m,lo,hi,false));running=p;Thread err=drain(p.getErrorStream(),diag,true);
+        try(InputStream in=new BufferedInputStream(p.getInputStream(),65536)){
+            for(int i=lo;i<=hi;i++){
+                check();byte[] frame=new byte[size];readRaw(in,frame);
+                if(!visitor.accept(i,frame))return;
+                progress.update((i-lo+1.0)/(hi-lo+1),"Kaynak kare taranıyor • "+(i-lo+1)+"/"+(hi-lo+1));
+            }
+            verifyRawEnd(p,in);
+        }finally{if(p.isAlive())p.destroyForcibly();running=null;err.join(1000);}
+    }
     void verifyRawEnd(Process p,InputStream in)throws Exception{
         if(in.read()!=-1)throw new IOException("Çok kare kaynak boyutu veya kare sayısı uyuşmuyor.");
         int rc=p.waitFor();check();if(rc!=0)throw new IOException("Çok kare kaynak çözümleme kodu "+rc);
@@ -144,8 +157,8 @@ final class FfEngine {
     }
     String temporalFrame(File source,Meta meta,Recipe r,int frame,int total,int w,int h,File raw,File diag)throws Exception{
         check();int size=TemporalFusion.size(w,h);
-        if((long)size*7>Runtime.getRuntime().maxMemory()*0.65)throw new IOException("Çok kare için cihaz belleği yetersiz. Tek kare filtreleri kullanılabilir.");
-        int lo=Math.max(0,frame-TemporalFusion.RADIUS),hi=Math.min(total-1,frame+TemporalFusion.RADIUS);
+        if((long)size*(r.temporalWindow()+3+(r.superEnabled()?12:0))>Runtime.getRuntime().maxMemory()*0.65)throw new IOException("Çok kare için cihaz belleği yetersiz. Tek kare filtreleri kullanılabilir.");
+        int lo=Math.max(0,frame-r.temporalRadius()),hi=Math.min(total-1,frame+r.temporalRadius());
         Process p=launch(rawArgs(source,meta,lo,hi,r.deinterlace));running=p;Thread err=drain(p.getErrorStream(),diag,true);
         try(InputStream input=new BufferedInputStream(p.getInputStream(),65536)){
             List<byte[]> window=new ArrayList<>();
@@ -164,7 +177,7 @@ final class FfEngine {
     List<String> temporalTranscode(File source,Meta meta,Recipe r,boolean presentation,boolean comparison,int w,int h,File idx,File out,File diag,File audit,Progress progress)throws Exception{
         if(r.first!=0)throw new IOException("Çok kare: başlangıç karesi sıfır olmalıdır.");
         check();int total=r.last+1,size=TemporalFusion.size(w,h);
-        if((long)size*7>Runtime.getRuntime().maxMemory()*0.65)throw new IOException("Çok kare için cihaz belleği yetersiz. Tek kare filtreleri kullanılabilir.");
+        if((long)size*(r.temporalWindow()+3+(r.superEnabled()?12:0))>Runtime.getRuntime().maxMemory()*0.65)throw new IOException("Çok kare için cihaz belleği yetersiz. Tek kare filtreleri kullanılabilir.");
         At first=frameAt(idx,0),last=frameAt(idx,total-1);
         double fps=Double.isFinite(meta.fps)&&meta.fps>0?meta.fps:25,step=1/fps;
         boolean known=Double.isFinite(first.pts)&&Double.isFinite(last.pts)&&last.pts>=first.pts;
@@ -199,7 +212,7 @@ final class FfEngine {
                 List<byte[]> window=new ArrayList<>();ArrayDeque<byte[]> pool=new ArrayDeque<>();int base=0,next=0;long prior=-1;
                 TemporalFusion.Area roi=temporalArea(r,w,h);byte[] rawReference=refInput==null?null:new byte[size];
                 for(int i=0;i<total;i++){
-                    check();int lo=Math.max(0,i-TemporalFusion.RADIUS),hi=Math.min(total-1,i+TemporalFusion.RADIUS);
+                    check();int lo=Math.max(0,i-r.temporalRadius()),hi=Math.min(total-1,i+r.temporalRadius());
                     while(base<lo){pool.add(window.remove(0));base++;}
                     while(next<=hi){byte[] f=pool.poll();if(f==null)f=new byte[size];readRaw(input,f);window.add(f);next++;}
                     int center=i-base;
