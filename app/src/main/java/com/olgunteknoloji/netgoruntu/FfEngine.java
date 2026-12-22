@@ -86,6 +86,52 @@ final class FfEngine {
         run(ffmpeg,a,diag,l->{if(l.startsWith("frame=")){double n=numeric(l.substring(6).trim());if(Double.isFinite(n))progress.update(Math.min(1,n/count),"Yakın kaynak kareler çözülüyor");}},false);
         for(int i=0;i<count;i++)if(!new File(directory,String.format(Locale.US,"frame-%03d.png",i)).isFile())throw new IOException("Yakın kare dizisi eksik.");
     }
+    /** Worker-only, bounded disk cache. Each window is decoded in exact source
+     * frame order, never by estimated timestamps. No additional Bitmaps retained. */
+    static final class PreviewCache {
+        private File owner; private int first=-1,last=-1;
+        static int capacity(int w,int h,long free){
+            long perFrame=(long)w*h*4+65536, budget=Math.min(48L<<20,Math.max(0,free-(64L<<20)));
+            if(w<=0||h<=0||perFrame<=0)return 1;
+            return (int)Math.max(1,Math.min(7,budget/perFrame));
+        }
+        private void clear(File dir)throws IOException{
+            first=last=-1;
+            File[] files=dir.listFiles();if(files!=null)for(File f:files)
+                if(f.isFile()&&f.getName().matches("frame-[0-9]{3}\\.png")&&!f.delete())throw new IOException("Kare önbelleği yenilenemedi.");
+        }
+        private File frame(File dir,int offset){return new File(dir,String.format(Locale.US,"frame-%03d.png",offset));}
+        File get(FfEngine engine,File source,Meta m,int index,int total,File caseDir,File diag)throws Exception{
+            engine.check();if(index<0||index>=total)throw new IOException("Kare aralık dışında.");
+            File dir=new File(caseDir,"preview-cache");int count=Math.min(total,capacity(m.width,m.height,caseDir.getUsableSpace()));
+            if(!caseDir.equals(owner)){owner=caseDir;first=last=-1;}
+            if(index>=first&&index<=last){File hit=frame(dir,index-first);if(hit.isFile()&&hit.length()>0)return hit;}
+            if(count>=3&&(dir.isDirectory()||dir.mkdir())){
+                try{
+                    clear(dir);int lo=Math.max(0,Math.min(index-count/2,total-count)),hi=lo+count-1;
+                    engine.extractRange(source,m,lo,hi,"null",dir,diag,(f,l)->{});
+                    long bytes=0;for(int i=0;i<count;i++){File f=frame(dir,i);if(!f.isFile()||f.length()<=0)throw new IOException("Eksik kare");bytes+=f.length();}
+                    if(bytes<=48L*1024*1024){first=lo;last=hi;return frame(dir,index-lo);}
+                    clear(dir);
+                }catch(Exception error){engine.check();try{clear(dir);}catch(IOException ignored){first=last=-1;}}
+            }
+            File single=new File(caseDir,"live-original.png");
+            if(single.exists()&&!single.delete())throw new IOException("Önizleme yenilenemedi.");
+            engine.extract(source,m,index,"null",single,diag);return single;
+        }
+    }
+    /** Use the largest safe window not exceeding the request; never reduce resolution.
+     * A temporal operation requires at least three frames of capacity. */
+    static int budgetRadius(Recipe r,int size,long heap)throws IOException{
+        int requested=r.temporalRadius();long reserve=r.restorationEnabled()?56L*1024*1024:0;
+        long budget=(long)(heap*.60);int[] choices={7,4,2,1,0};
+        for(int radius:choices)if(radius<=requested&&(requested==0||radius>0)){
+            long need=(long)size*(2*radius+1+4+(r.superEnabled()?12:0))+reserve;
+            if(need<=budget)return radius;
+        }
+        throw new IOException("Cihaz belleği bu çözünürlükte güvenli işleme için yetersiz. Çok kare/2× veya gelişmiş kurtarmayı kapatın.");
+    }
+    int effectiveRadius(Recipe r,int w,int h)throws IOException{return budgetRadius(r,TemporalFusion.size(w,h),Runtime.getRuntime().maxMemory());}
     void preview(File png,String graph,File output,File diag)throws Exception {
         if(output.exists()&&!output.delete())throw new IOException("Önizleme dosyası yenilenemedi.");
         ArrayList<String> a=ffInput(png,"image2");
@@ -168,8 +214,8 @@ final class FfEngine {
     }
     String temporalFrame(File source,Meta meta,Recipe r,int frame,int total,int w,int h,File raw,File diag)throws Exception{
         check();int size=TemporalFusion.size(w,h);
-        if((long)size*(r.temporalWindow()+3+(r.superEnabled()?12:0))+(r.restorationEnabled()?56L*1024*1024:0)>Runtime.getRuntime().maxMemory()*0.65)throw new IOException("İşleme için cihaz belleği yetersiz. Kare sayısını azaltın veya Standart yöntemi seçin.");
-        int lo=Math.max(0,frame-r.temporalRadius()),hi=Math.min(total-1,frame+r.temporalRadius());
+        int radius=effectiveRadius(r,w,h);
+        int lo=Math.max(0,frame-radius),hi=Math.min(total-1,frame+radius);
         Process p=launch(rawArgs(source,meta,lo,hi,r.deinterlace));running=p;Thread err=drain(p.getErrorStream(),diag,true);
         try(ComputeBackend.Session backend=new ComputeBackend.Session(r.computeMode,gpuFactory,computeControl);InputStream input=new BufferedInputStream(p.getInputStream(),65536)){
             List<byte[]> window=new ArrayList<>();
@@ -177,7 +223,7 @@ final class FfEngine {
             verifyRawEnd(p,input);
             TemporalFusion.Result result=reconstruct(window,frame-lo,w,h,temporalArea(r,w,h),r,backend);
             try(FileOutputStream o=new FileOutputStream(raw)){o.write(result.pixels);}
-            return result.summary(frame-lo);
+            return result.summary(frame-lo)+(radius<r.temporalRadius()?" • Bellek: "+r.temporalWindow()+"→"+(2*radius+1)+" kare":"");
         }finally{if(p.isAlive())p.destroyForcibly();running=null;err.join(1000);}
     }
     void temporalPreview(File raw,int w,int h,String graph,File output,File diag)throws Exception{
@@ -185,7 +231,7 @@ final class FfEngine {
                 "-filter_threads","1","-map","0:v:0","-an","-vf",graph,"-frames:v","1","-c:v","png","-pix_fmt","rgb24","-threads","1","-f","image2","-update","1",output.getAbsolutePath()));
         run(ffmpeg,a,diag,null,false);if(!output.isFile()||output.length()==0)throw new IOException("Çok kare önizleme oluşturulamadı.");
     }
-    int lastTrackValid,lastRestorationAreaFallbackFrames;long lastCpuPasses,lastGpuPasses,lastGpuFull,lastGpuSamples,lastGpuDiscarded;String lastComputeStatus="";
+    int lastTrackValid,lastRestorationAreaFallbackFrames,lastEffectiveTemporalWindow;long lastCpuPasses,lastGpuPasses,lastGpuFull,lastGpuSamples,lastGpuDiscarded;String lastComputeStatus="";
     /** Build deterministic bidirectional coordinates at native resolution.
      * Pre-anchor luma is kept temporarily on disk, not the heap. Never silently
      * use a smaller tracking image or seek to approximately indexed frames. */
@@ -224,7 +270,7 @@ final class FfEngine {
         TemporalFusion.Area initialRoi=temporalArea(r,w,h);
         int cropW=track==null?w:(initialRoi.r-initialRoi.l)&~1,cropH=track==null?h:(initialRoi.b-initialRoi.t)&~1;
         int scale=r.sampleScale();
-        if((long)size*(r.temporalWindow()+3+(r.superEnabled()?12:0))+(r.restorationEnabled()?56L*1024*1024:0)>Runtime.getRuntime().maxMemory()*0.65)throw new IOException("İşleme için cihaz belleği yetersiz. Kare sayısını azaltın veya Standart yöntemi seçin.");
+        int radius=effectiveRadius(r,w,h);lastEffectiveTemporalWindow=2*radius+1;
         At first=frameAt(idx,0),last=frameAt(idx,total-1);
         double fps=Double.isFinite(meta.fps)&&meta.fps>0?meta.fps:25,step=1/fps;
         boolean known=Double.isFinite(first.pts)&&Double.isFinite(last.pts)&&last.pts>=first.pts;
@@ -254,12 +300,12 @@ final class FfEngine {
             encoder=launch(a);auxiliary=encoder;ee=drain(encoder.getErrorStream(),diag,true);eo=drain(encoder.getInputStream(),diag,false);
             try(InputStream input=new BufferedInputStream(decoder.getInputStream(),65536);InputStream refInput=refDecoder==null?null:new BufferedInputStream(refDecoder.getInputStream(),65536);OutputStream output=new BufferedOutputStream(encoder.getOutputStream(),65536);
                 BufferedWriter log=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(audit),StandardCharsets.UTF_8))){
-                log.write("frame\tpts_100us\tpts_fallback\twindow_first\twindow_last\taccepted_fusion_and_sr_tiles_by_window_frame\tchanged_luma\tsr_tiles\tsr_phase_x_tiles\tsr_phase_y_tiles\ttrack_status\ttrack_x\ttrack_y\ttrack_width\ttrack_height\twiener_regions\trl_regions\trestoration_preserved_regions\trestoration_changed_luma\tcompute_backend\tcpu_passes\tgpu_passes\tgpu_full_checks\tgpu_sample_checks\tgpu_discarded_passes\tgpu_fallback\tgpu_renderer\tcompute_note\tthermal_status\trestoration_requested\trestoration_effective\trestoration_processed_roi_px\trestoration_area_fallback\n");
+                log.write("frame\tpts_100us\tpts_fallback\twindow_first\twindow_last\taccepted_fusion_and_sr_tiles_by_window_frame\tchanged_luma\tsr_tiles\tsr_phase_x_tiles\tsr_phase_y_tiles\ttrack_status\ttrack_x\ttrack_y\ttrack_width\ttrack_height\twiener_regions\trl_regions\trestoration_preserved_regions\trestoration_changed_luma\tcompute_backend\tcpu_passes\tgpu_passes\tgpu_full_checks\tgpu_sample_checks\tgpu_discarded_passes\tgpu_fallback\tgpu_renderer\tcompute_note\tthermal_status\trestoration_requested\trestoration_effective\trestoration_processed_roi_px\trestoration_area_fallback\trequested_window\teffective_window\n");
                 TemporalMatroska mux=new TemporalMatroska(output,cropW*scale,cropH*scale,comparison?2:1,fps);
                 List<byte[]> window=new ArrayList<>();ArrayDeque<byte[]> pool=new ArrayDeque<>();int base=0,next=0;long prior=-1;
                 TemporalFusion.Area roi=temporalArea(r,w,h);byte[] rawReference=refInput==null?null:new byte[size];
                 for(int i=0;i<total;i++){
-                    check();int lo=Math.max(0,i-r.temporalRadius()),hi=Math.min(total-1,i+r.temporalRadius());
+                    check();int lo=Math.max(0,i-radius),hi=Math.min(total-1,i+radius);
                     while(base<lo){pool.add(window.remove(0));base++;}
                     while(next<=hi){byte[] f=pool.poll();if(f==null)f=new byte[size];readRaw(input,f);window.add(f);next++;}
                     int center=i-base;
@@ -280,7 +326,7 @@ final class FfEngine {
                         if(comparison)original=TargetTrack.crop(original,w*scale,h*scale,point.x*scale,point.y*scale,cropW*scale,cropH*scale);
                     }
                     mux.frame(tick,comparison?new byte[][]{original,processed}:new byte[][]{processed});prior=tick;
-                    log.write(i+"\t"+tick+"\t"+fallback+"\t"+lo+"\t"+hi+"\t"+Arrays.toString(result.accepted)+"\t"+result.changed+"\t"+result.srTiles+"\t"+result.srX+"\t"+result.srY+"\t"+(point==null?"off\t-1\t-1\t0\t0":(point.valid?"valid":"held")+"\t"+point.x+"\t"+point.y+"\t"+cropW+"\t"+cropH)+"\t"+(result.restoration==null?"0\t0\t0\t0":result.restoration.wiener+"\t"+result.restoration.rl+"\t"+result.restoration.skipped+"\t"+result.restoration.changed)+"\t"+(result.restoration==null?"—\t0\t0\t0\t0\t0\tfalse\t\t\tBilinmiyor":result.restoration.backendTsv)+"\t"+(result.restoration==null?"—\t—\t0\tfalse":Restoration.label(result.restoration.requestedMode)+"\t"+Restoration.label(result.restoration.effectiveMode)+"\t"+result.restoration.processedPixels+"\t"+result.restoration.areaFallback())+"\n");
+                    log.write(i+"\t"+tick+"\t"+fallback+"\t"+lo+"\t"+hi+"\t"+Arrays.toString(result.accepted)+"\t"+result.changed+"\t"+result.srTiles+"\t"+result.srX+"\t"+result.srY+"\t"+(point==null?"off\t-1\t-1\t0\t0":(point.valid?"valid":"held")+"\t"+point.x+"\t"+point.y+"\t"+cropW+"\t"+cropH)+"\t"+(result.restoration==null?"0\t0\t0\t0":result.restoration.wiener+"\t"+result.restoration.rl+"\t"+result.restoration.skipped+"\t"+result.restoration.changed)+"\t"+(result.restoration==null?"—\t0\t0\t0\t0\t0\tfalse\t\t\tBilinmiyor":result.restoration.backendTsv)+"\t"+(result.restoration==null?"—\t—\t0\tfalse":Restoration.label(result.restoration.requestedMode)+"\t"+Restoration.label(result.restoration.effectiveMode)+"\t"+result.restoration.processedPixels+"\t"+result.restoration.areaFallback())+"\t"+r.temporalWindow()+"\t"+lastEffectiveTemporalWindow+"\n");
                     if(result.restoration!=null){if(result.restoration.areaFallback())lastRestorationAreaFallbackFrames++;lastCpuPasses+=backend.cpu.get();lastGpuPasses+=backend.gpu.get();lastGpuFull+=backend.full.get();lastGpuSamples+=backend.sample.get();lastGpuDiscarded+=backend.discarded;lastComputeStatus="GPU "+lastGpuPasses+" / CPU "+lastCpuPasses+" geçiş • Tam "+lastGpuFull+" / Örnek "+lastGpuSamples+" • Termal: "+backend.thermal()+(backend.failed?" • CPU dönüşü: "+backend.reason:backend.reason.isEmpty()?"":" • "+backend.reason);}
                     progress.update((track==null?0:.25)+(track==null?1:.75)*(i+1.0)/total,(track==null?(r.restorationEnabled()?"Bulanıklık gideriliyor":"Çok kare hizalanıyor"):"Takipli kare işleniyor")+" • "+(i+1)+"/"+total);
                 }

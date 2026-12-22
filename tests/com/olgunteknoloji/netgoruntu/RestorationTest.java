@@ -158,8 +158,27 @@ public final class RestorationTest {
         require(Arrays.equals(before,Files.readAllBytes(source.toPath())),"large source changed");
         System.out.println("PASS reported 2x R-L configuration preview, 3-frame filtered MP4, comparison MP4 and per-frame fallback audit.");
     }
+    static void performance(File dir,File ffmpeg,File ffprobe)throws Exception{
+        File src=new File(dir,"large-rl-source.mkv"),diag=new File(dir,"preview-cache.log");
+        FfEngine e=new FfEngine(ffmpeg,ffprobe);e.begin();
+        FfEngine.Meta m=new FfEngine.Meta();m.width=480;m.height=270;m.force="";
+        FfEngine.PreviewCache cache=new FfEngine.PreviewCache();
+        File cached=cache.get(e,src,m,1,3,dir,diag),single=new File(dir,"single.png");
+        e.extract(src,m,1,"null",single,diag);
+        require(Arrays.equals(Files.readAllBytes(single.toPath()),Files.readAllBytes(cached.toPath())),"exact cached preview differs");
+        require(cache.get(e,src,m,2,3,dir,diag).getName().equals("frame-002.png"),"adjacent cached frame missing");
+        require(FfEngine.PreviewCache.capacity(3840,2160,100L<<20)==1,"4K cache too large");
+        require(FfEngine.PreviewCache.capacity(640,360,32L<<20)==1,"low disk cache not disabled");
+        Recipe r=new Recipe(0,0,0,0,0,false,false,false,0,null,Collections.emptyList(),0,9,false,1,TemporalFusion.FLAG|TemporalFusion.WINDOW15);
+        int bytes=TemporalFusion.size(1920,1080);
+        require(FfEngine.budgetRadius(r,bytes,256L<<20)==7,"normal window changed");
+        require(FfEngine.budgetRadius(r,bytes,64L<<20)==2,"low heap did not reduce window");
+        boolean stopped=false;try{FfEngine.budgetRadius(r,bytes,24L<<20);}catch(IOException expected){stopped=true;}
+        require(stopped,"unsafe memory budget allowed");
+        System.out.println("PASS exact frame cache, disk budget and adaptive heap window.");
+    }
     public static void main(String[] args)throws Exception{
         restoration();
-        if(args.length==3){video(new File(args[0]),new File(args[1]),new File(args[2]));largeVideo(new File(args[0]),new File(args[1]),new File(args[2]));}
+        if(args.length==3){video(new File(args[0]),new File(args[1]),new File(args[2]));largeVideo(new File(args[0]),new File(args[1]),new File(args[2]));performance(new File(args[0]),new File(args[1]),new File(args[2]));}
     }
 }

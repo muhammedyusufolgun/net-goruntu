@@ -20,6 +20,9 @@ public final class UpgradeTest {
         }
         AutoTune.Stats st=new AutoTune.Stats(110,30,210,18,3,1.45,1.48,true,1.92,1.49);
         require(DetailMode.diagonal(AutoTune.resolveProfiles(st,AutoTune.DETAIL))==1,"automatic diagonal cue");
+        AutoTune.Stats weak=new AutoTune.Stats(100,99,104,1,1,1.98,1.1,true,1.97,1.1);
+        int weakFlags=AutoTune.resolveProfiles(weak,AutoTune.DETAIL);
+        require(DetailMode.diagonal(weakFlags)==0&&(weakFlags&DetailMode.BLUR_MASK)==DetailMode.BLUR3,"weak blur evidence not gated");
         require(DetailMode.diagonal(AutoTune.resolveProfiles(st,AutoTune.DETAIL|AutoTune.HORIZONTAL))==0,"manual axis override");
         require(!Perspective.valid(new float[]{0,0,1,1,1,0,0,1})&&!Perspective.valid(new float[]{.4f,.4f,.41f,.4f,.41f,.41f,.4f,.41f}),"invalid warp accepted");
         int w=240,h=130,l=85,t=60,r=161,b=80;byte[] scene=new byte[w*h];Arrays.fill(scene,(byte)65);

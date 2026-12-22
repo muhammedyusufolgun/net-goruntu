@@ -3,6 +3,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release:
+        description: 'Require configured persistent release signing credentials'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -18,6 +23,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Required release signing credentials
+        if: ${{ inputs.release }}
+        env:
+          KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_ALIAS: ${{ secrets.SIGNING_ALIAS }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_B64" && test -n "$SIGNING_ALIAS" && test -n "$SIGNING_PASSWORD" || { echo 'Persistent release signing credentials are required.'; exit 1; }
       - name: SDK and NDK
         run: |
           SDK="$RUNNER_TEMP/netg-sdk"
@@ -42,7 +55,7 @@ jobs:
           TMP="$RUNNER_TEMP/java-preflight"
           mkdir -p "$TMP/gen" "$TMP/classes"
           "$TOOLS/aapt2" compile --dir app/src/main/res -o "$TMP/resources.zip"
-          "$TOOLS/aapt2" link -I "$ANDROID_SDK_ROOT/platforms/android-35/android.jar" --manifest app/src/main/AndroidManifest.xml --java "$TMP/gen" --version-code 26 --version-name 4.3.0 -o "$TMP/base.apk" "$TMP/resources.zip"
+          "$TOOLS/aapt2" link -I "$ANDROID_SDK_ROOT/platforms/android-35/android.jar" --manifest app/src/main/AndroidManifest.xml --java "$TMP/gen" --version-code 27 --version-name 4.4.0 -o "$TMP/base.apk" "$TMP/resources.zip"
           javac -encoding UTF-8 -source 8 -target 8 -classpath "$ANDROID_SDK_ROOT/platforms/android-35/android.jar" -d "$TMP/classes" $(find app/src/main/java "$TMP/gen" -name '*.java')
       - name: Offline UI and manifest regression
         run: |
@@ -61,6 +74,7 @@ jobs:
           tests/upgrade.sh
           tests/restoration.sh
           tests/gpu.sh
+          python3 tests/test_verify_receipt.py
       - name: Build native codecs
         run: |
           native/build-codecs.sh arm64-v8a

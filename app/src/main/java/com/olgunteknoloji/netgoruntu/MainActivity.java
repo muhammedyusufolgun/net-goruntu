@@ -40,6 +40,7 @@ public final class MainActivity extends Activity {
     CompareView viewer;FrameLayout imagePanel;ZoomPlayer playback;LinearLayout rootLayout,fixedLayout,frameLayout;boolean fullscreen,playingDirect,directOriginalFailed;int oldOrientation,oldSystemUi;boolean oldWindowFullscreen;final LinkedHashMap<View,Integer> fullscreenHidden=new LinkedHashMap<>();Button returnFrame;MediaController media;LinearLayout playbackLabels;TextView playbackLeft,playbackRight;boolean videoVisible;int videoMode=1;SeekBar timeline,bright,contrast,gamma,sharp,noise;TextView position,state,percent,zoomLabel,region,progressLabel,effective,fpsLabel,timingLabel,comparisonInfo;
     ProgressBar progress;Button open,save,play,cancel,slowButton,fpsDown,fpsUp,originalMode,processedMode,compareMode,seekExact,prev,next,back,forward,chooseCrop,chooseMask,clearCrop,clearMasks,maskToggle,rotate,find,pixelView;
     // The worker owns these source/MP4 caches. The UI only receives immutable bitmap snapshots.
+    final FfEngine.PreviewCache previewCache=new FfEngine.PreviewCache();
     EvidenceCase rawOwner,preparedOwner;int rawFrame=-1,deintFrame=-1,shownFrame=-1;
     Bitmap rawBitmap;File rawPng,deintPng,pendingSave,temporalRaw;EvidenceCase temporalOwner;String temporalKey="",temporalSummary="";final File[] preparedFiles=new File[4];final String[] preparedKeys={"","","",""};
     static final class Input {
@@ -444,8 +445,7 @@ public final class MainActivity extends Activity {
     void ensureRaw(Input in,FfEngine e)throws Exception{
         if(rawOwner==in.ec&&rawFrame==in.frame&&rawBitmap!=null&&rawPng.isFile())return;
         rawOwner=null;rawFrame=-1;deintFrame=-1;rawBitmap=null;
-        rawPng=new File(in.ec.dir,"live-original.png");if(rawPng.exists())rawPng.delete();
-        e.extract(in.ec.source,in.md,in.frame,"null",rawPng,in.ec.diagnostic);
+        rawPng=previewCache.get(e,in.ec.source,in.md,in.frame,in.total,in.ec.dir,in.ec.diagnostic);
         rawBitmap=bitmap(rawPng);rawFrame=in.frame;rawOwner=in.ec;
     }
     Recipe resolve(Input in,FfEngine e)throws Exception{
@@ -482,7 +482,8 @@ public final class MainActivity extends Activity {
                 temporalOwner=null;temporalKey="";temporalRaw=new File(in.ec.dir,"live-temporal.yuv");
                 temporalSummary=previewEngine.temporalFrame(in.ec.source,in.md,r,in.frame,in.total,w,h,temporalRaw,in.ec.diagnostic);
                 temporalOwner=in.ec;temporalKey=key;
-                in.ec.append("TEMPORAL_FRAME_RECONSTRUCTED",new JSONObject().put("center_frame_zero_based",in.frame).put("first_candidate",Math.max(0,in.frame-r.temporalRadius())).put("last_candidate",Math.min(in.total-1,in.frame+r.temporalRadius())).put("result",temporalSummary).put("recipe",r.json()));
+                int radius=previewEngine.effectiveRadius(r,w,h);
+                in.ec.append("TEMPORAL_FRAME_RECONSTRUCTED",new JSONObject().put("center_frame_zero_based",in.frame).put("first_candidate",Math.max(0,in.frame-radius)).put("last_candidate",Math.min(in.total-1,in.frame+radius)).put("requested_window",r.temporalWindow()).put("effective_window",2*radius+1).put("result",temporalSummary).put("recipe",r.json()));
             }
             previewEngine.temporalPreview(temporalRaw,w*r.sampleScale(),h*r.sampleScale(),graph,result,in.ec.diagnostic);x.processed=bitmap(result);x.temporalSummary=temporalSummary;
         }else{
@@ -750,7 +751,7 @@ public final class MainActivity extends Activity {
                         engine.transcode(in.ec.source,in.md,r,presentation,targetMode==2,in.ec.indexBin,output,in.ec.diagnostic,(f,l)->report(.08+.78*f,l));
                     int decodedFrames=engine.verifyOutput(output,in.total,new File(in.ec.dir,name+"-metadata.json"),in.ec.diagnostic,(f,l)->report(.9,l));
                     JSONObject details=new JSONObject().put("recipe",r.json()).put("presentation_mask_applied",presentation).put("analysis_frame_zero_based",in.frame).put("ffmpeg_command",new JSONArray(command)).put("decoded_frames",decodedFrames);
-                    if(r.temporalEnabled())details.put("temporal_log",temporalAudit.getName()).put("temporal_log_digest",EvidenceCase.digest(temporalAudit,engine,null));
+                    if(r.temporalEnabled())details.put("requested_temporal_window",r.temporalWindow()).put("effective_temporal_window",engine.lastEffectiveTemporalWindow).put("temporal_log",temporalAudit.getName()).put("temporal_log_digest",EvidenceCase.digest(temporalAudit,engine,null));
                     if(r.restorationEnabled())details.put("restoration_compute_summary",engine.lastComputeStatus).put("restoration_gpu_passes",engine.lastGpuPasses).put("restoration_cpu_passes",engine.lastCpuPasses).put("restoration_gpu_full_checks",engine.lastGpuFull).put("restoration_gpu_sample_checks",engine.lastGpuSamples).put("restoration_gpu_discarded_passes",engine.lastGpuDiscarded).put("restoration_area_fallback_frames",engine.lastRestorationAreaFallbackFrames);
                     if(r.trackingEnabled())details.put("tracking_valid_frames",engine.lastTrackValid).put("tracking_held_frames",in.total-engine.lastTrackValid);
                     in.ec.append(targetMode==2?"MP4_COMPARISON_PREPARED":targetMode==0?"MP4_REFERENCE_PREPARED":"MP4_PREPARED",details);
@@ -793,14 +794,21 @@ public final class MainActivity extends Activity {
         work.execute(()->{try{
             if(details==null)throw new IOException("İşlem reçetesi eksik; MP4 yeniden hazırlanmalı.");
             ec.verifyOriginal(engine,(f,l)->report(.15*f,l));
-            JSONObject result=ec.copyToUri(file,target,engine,(f,l)->report(.15+.7*f,l));ec.append("MP4_EXPORTED",result);
+            JSONObject result;
+            try{result=ec.copyToUri(file,target,engine,(f,l)->report(.15+.7*f,l));}
+            catch(Exception transferError){
+                try{ec.append("MP4_TRANSFER_INCOMPLETE",new JSONObject().put("local_mp4_preserved",file.isFile()).put("target_may_be_partial",true).put("reason",String.valueOf(transferError.getMessage())));}catch(Exception logError){transferError.addSuppressed(logError);}
+                throw new IOException("Aktarım tamamlanmadı; hedefte eksik dosya kalmış olabilir. Yerel MP4 kopyası korundu. Kaydet ile yeniden deneyin. "+transferError.getMessage(),transferError);
+            }
+            ec.append("MP4_EXPORTED",result);
+            final boolean verified=result.optBoolean("destination_readback_sha256_verified",false);
             report(.9,"İmzalı doğrulama kaydı oluşturuluyor");
             File receipt;
             try{receipt=ec.verificationReceipt(file,result,details,engine);}
             catch(Exception receiptError){postUi(()->{finish("MP4 kaydedildi • doğrulama kaydı oluşmadı");new AlertDialog.Builder(this).setTitle("MP4 kaydedildi").setMessage("Video kaydedildi ancak doğrulama kaydı oluşturulamadı: "+receiptError.getMessage()).setPositiveButton("Tamam",null).show();});return;}
             postUi(()->{
-                getPreferences(MODE_PRIVATE).edit().putString("last_receipt",receipt.getName()).apply();finish("MP4 ve doğrulama hazır");
-                new AlertDialog.Builder(this).setTitle("MP4 kaydedildi").setMessage("Kaynak ve MP4 hashleri, işlem reçetesi, imzalı günlük cihazda saklandı. Doğrulama kaydını da telefonunuza veya Drive'a kaydetmek ister misiniz? Daha sonra Kaydet'e uzun basabilirsiniz.")
+                getPreferences(MODE_PRIVATE).edit().putString("last_receipt",receipt.getName()).apply();finish(verified?"MP4 ve doğrulama hazır":"MP4 aktarıldı • hedef hash doğrulanamadı");
+                new AlertDialog.Builder(this).setTitle("MP4 kaydedildi").setMessage((verified?"Hedefin SHA-256 ve SHA-512 değerleri doğrulandı. ":"Hedef tekrar okunamadı; hedef dosyanın bütünlüğü ayrıca doğrulanmalıdır. ")+"Kaynak ve MP4 hashleri, işlem reçetesi, imzalı günlük cihazda saklandı. Doğrulama kaydını da telefonunuza veya Drive'a kaydetmek ister misiniz? Daha sonra Kaydet'e uzun basabilirsiniz.")
                         .setPositiveButton("Doğrulama kaydını kaydet",(d,w)->pickReceipt(receipt)).setNegativeButton("Şimdi değil",null).show();
             });
         }catch(Exception e){postUi(()->fail(e));}});
@@ -816,11 +824,11 @@ public final class MainActivity extends Activity {
     }
     void saveReceiptTo(Uri target,File file){
         if(busy||!file.isFile())return;start("Doğrulama kaydı aktarılıyor…");
-        work.execute(()->{try(InputStream in=new FileInputStream(file);OutputStream out=getContentResolver().openOutputStream(target,"w")){
-            if(out==null)throw new IOException("Hedef açılamadı.");byte[] b=new byte[65536];int n;long done=0;
-            while((n=in.read(b))!=-1){engine.check();out.write(b,0,n);done+=n;report(done/(double)file.length(),"Doğrulama kaydı yazılıyor");}
-            out.flush();postUi(()->finish("Doğrulama kaydı kaydedildi"));
-        }catch(Exception e){postUi(()->fail(e));}});
+        work.execute(()->{try{
+            JSONObject result=EvidenceCase.transfer(this,file,target,engine,(f,l)->report(f,l));
+            boolean verified=result.optBoolean("destination_readback_sha256_verified",false);
+            postUi(()->finish(verified?"Doğrulama kaydı kaydedildi ve doğrulandı":"Doğrulama kaydı aktarıldı • hedef hash okunamadı"));
+        }catch(Exception e){postUi(()->fail(new IOException("Doğrulama aktarımı tamamlanmadı; hedef eksik olabilir. Yerel kayıt korundu. "+e.getMessage(),e)));}});
     }
     static void removeTree(File f)throws IOException{if(f.isDirectory()){File[] children=f.listFiles();if(children!=null)for(File child:children)removeTree(child);}if(f.exists()&&!f.delete())throw new IOException("Geçici dosya silinemedi: "+f.getName());}
     void postUi(Runnable task){ui.post(()->{if(!destroyed)task.run();});}

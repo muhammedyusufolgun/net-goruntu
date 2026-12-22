@@ -18,7 +18,7 @@ import java.util.zip.*;
 
 /** Private case workspace, byte-for-byte import, hash chained and device-signed audit entries. */
 final class EvidenceCase {
-    static final String VERSION="4.3.0";
+    static final String VERSION="4.4.0";
     final Context context; final File dir,source,diagnostic,metadata,indexBin,indexTsv,audit,engineVersion,publicKey;
     final String id,name; String operator; String sha256="",sha512="",head="GENESIS"; long sourceBytes=0; int seq=0;
     final PrivateKey signing; final String certificatePem;
@@ -61,10 +61,30 @@ final class EvidenceCase {
     }
     static JSONObject digest(File f,FfEngine engine,FfEngine.Progress progress)throws Exception{MessageDigest a=MessageDigest.getInstance("SHA-256"),b=MessageDigest.getInstance("SHA-512");long count=0;try(InputStream in=new FileInputStream(f)){byte[] q=new byte[1024*1024];int n;while((n=in.read(q))!=-1){if(engine!=null)engine.check();a.update(q,0,n);b.update(q,0,n);count+=n;if(progress!=null)progress.update(f.length()>0?count/(double)f.length():1,"Hash doğrulanıyor");}}return new JSONObject().put("bytes",count).put("sha256",hex(a.digest())).put("sha512",hex(b.digest()));}
     JSONObject verifyOriginal(FfEngine engine,FfEngine.Progress progress)throws Exception{JSONObject hash=digest(source,engine,progress);if(!sha256.equals(hash.getString("sha256"))||!sha512.equals(hash.getString("sha512")))throw new SecurityException("Çalışma kopyasının bütünlüğü değişmiş; çıktı durduruldu.");return hash;}
-    JSONObject copyToUri(File f,Uri uri,FfEngine engine,FfEngine.Progress progress)throws Exception {
-        try(InputStream in=new FileInputStream(f);OutputStream out=context.getContentResolver().openOutputStream(uri,"w")){if(out==null)throw new IOException("Hedef dosya açılamadı.");byte[] b=new byte[1024*1024];int n;long done=0;while((n=in.read(b))!=-1){engine.check();out.write(b,0,n);done+=n;progress.update(f.length()>0?done/(double)f.length():1,"Hedefe kaydediliyor");}out.flush();}
-        JSONObject sourceDigest=digest(f,engine,null);boolean checked=false;try(InputStream in=context.getContentResolver().openInputStream(uri)){if(in!=null){MessageDigest d=MessageDigest.getInstance("SHA-256");byte[] b=new byte[1024*1024];int n;while((n=in.read(b))!=-1){engine.check();d.update(b,0,n);}checked=sourceDigest.getString("sha256").equals(hex(d.digest()));if(!checked)throw new SecurityException("Kaydedilen dosya hash değeri uyuşmuyor.");}}catch(SecurityException e){if(e.getMessage()!=null&&e.getMessage().contains("uyuşmuyor"))throw e;}catch(FileNotFoundException ignored){}sourceDigest.put("destination_readback_sha256_verified",checked);return sourceDigest;
+    static JSONObject transfer(Context context,File f,Uri uri,FfEngine engine,FfEngine.Progress progress)throws Exception {
+        JSONObject sourceDigest=digest(f,engine,null);long expected=sourceDigest.getLong("bytes");
+        MessageDigest written=MessageDigest.getInstance("SHA-256");long done=0;
+        // A SAF provider may choose not to support readback. A mismatch is never success.
+        try(InputStream in=new FileInputStream(f);OutputStream out=context.getContentResolver().openOutputStream(uri,"wt")){
+            if(out==null)throw new IOException("Hedef dosya açılamadı.");
+            byte[] b=new byte[1024*1024];int n;
+            while((n=in.read(b))!=-1){engine.check();out.write(b,0,n);written.update(b,0,n);done+=n;progress.update(expected>0?.8*done/expected:.8,"Hedefe kaydediliyor");}
+            out.flush();
+        }
+        if(done!=expected||!sourceDigest.getString("sha256").equals(hex(written.digest())))throw new IOException("Aktarılan veri yerel kaynakla uyuşmuyor.");
+        engine.check();boolean checked=false;
+        InputStream readback=null;
+        try{readback=context.getContentResolver().openInputStream(uri);}catch(SecurityException|FileNotFoundException ignored){}
+        if(readback!=null)try(InputStream in=readback){
+            MessageDigest a=MessageDigest.getInstance("SHA-256"),b=MessageDigest.getInstance("SHA-512");byte[] buf=new byte[1024*1024];int n;long read=0;
+            while((n=in.read(buf))!=-1){engine.check();a.update(buf,0,n);b.update(buf,0,n);read+=n;progress.update(expected>0?.8+.2*Math.min(1,read/(double)expected):1,"Hedef hashleri doğrulanıyor");}
+            checked=read==expected&&sourceDigest.getString("sha256").equals(hex(a.digest()))&&sourceDigest.getString("sha512").equals(hex(b.digest()));
+            if(!checked)throw new SecurityException("Kaydedilen dosya boyutu veya hash değeri uyuşmuyor.");
+        }
+        progress.update(1,checked?"Hedef doğrulandı":"Aktarıldı; hedef tekrar okunamadı");
+        return sourceDigest.put("destination_readback_sha256_verified",checked).put("destination_readback_sha512_verified",checked).put("destination_bytes_written",done);
     }
+    JSONObject copyToUri(File f,Uri uri,FfEngine engine,FfEngine.Progress progress)throws Exception {return transfer(context,f,uri,engine,progress);}
     static void zipFile(ZipOutputStream z,File f,String name,FfEngine engine)throws Exception {z.putNextEntry(new ZipEntry(name));try(InputStream in=new FileInputStream(f)){byte[] b=new byte[1024*1024];int n;while((n=in.read(b))!=-1){engine.check();z.write(b,0,n);}}z.closeEntry();}
     static void zipText(ZipOutputStream z,String name,String s)throws IOException{z.putNextEntry(new ZipEntry(name));z.write(s.getBytes(StandardCharsets.UTF_8));z.closeEntry();}
     /** Persist a compact verification record without retaining the source/MP4.

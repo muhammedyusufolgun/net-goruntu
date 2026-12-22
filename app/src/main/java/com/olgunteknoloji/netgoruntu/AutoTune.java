@@ -34,15 +34,26 @@ final class AutoTune {
         int lo=0,hi=255,c=0;int tail=Math.max(1,pixels.length/20);while(lo<255&&(c+=hist[lo])<tail)lo++;c=0;while(hi>0&&(c+=hist[hi])<tail)hi--;
         double x1=0,x2=0,y1=0,y2=0,d1=0,d2=0,u1=0,u2=0;
         for(int y=2;y<h-2;y++)for(int x=2;x<w-2;x++){int i=y*w+x;x1+=Math.abs(pixels[i+1]-pixels[i-1]);x2+=Math.abs(pixels[i+2]-pixels[i-2]);y1+=Math.abs(pixels[i+w]-pixels[i-w]);y2+=Math.abs(pixels[i+2*w]-pixels[i-2*w]);d1+=Math.abs(pixels[i+w+1]-pixels[i-w-1]);d2+=Math.abs(pixels[i+2*w+2]-pixels[i-2*w-2]);u1+=Math.abs(pixels[i-w+1]-pixels[i+w-1]);u2+=Math.abs(pixels[i-2*w+2]-pixels[i+2*w-2]);}
-        return new Stats(sum/Math.max(1,pixels.length),lo,hi,grad/Math.max(1,gradients),flatNoise/Math.max(1,flat),
+        Stats global=new Stats(sum/Math.max(1,pixels.length),lo,hi,grad/Math.max(1,gradients),flatNoise/Math.max(1,flat),
                          x1>100?x2/x1:1.5,y1>100?y2/y1:1.5,scale==1f,d1>100?d2/d1:1.5,u1>100?u2/u1:1.5);
+        if(scale==1f)return global;
+        // Native-size tiles avoid mistaking interpolation blur for camera blur.
+        int tw=Math.min(160,right-left),th=Math.min(160,bottom-top);Stats best=null;
+        int[][] positions={{1,1},{0,0},{2,0},{0,2},{2,2}};
+        for(int[] pos:positions){int tx=left+(right-left-tw)*pos[0]/2,ty=top+(bottom-top-th)*pos[1]/2;
+            RectF tileBounds=new RectF(tx/(float)sw,ty/(float)sh,(tx+tw)/(float)sw,(ty+th)/(float)sh);
+            Stats tile=analyze(raw,tileBounds);
+            if(blurReliable(tile)&&(best==null||tile.edge/(1+tile.noise)>best.edge/(1+best.noise)))best=tile;
+        }
+        return best==null?global:new Stats(global.mean,global.p05,global.p95,best.edge,best.noise,best.spreadX,best.spreadY,true,best.diagDown,best.diagUp);
     }
     /** Relative edge-spread cue, not a measurement of the physical PSF. Keep
      * explicit single-axis choices; auto/both picks the dominant axis if evident. */
+    static boolean blurReliable(Stats st){return st.nativeScale&&st.p95-st.p05>=18&&st.edge>=2&&st.noise<=15;}
     static int resolveProfiles(Stats st,int flags){
         if(!DetailMode.active(flags))return flags;
         int direction=flags&(HORIZONTAL|VERTICAL);
-        if(direction==0&&DetailMode.diagonal(flags)==0){
+        if(direction==0&&DetailMode.diagonal(flags)==0&&blurReliable(st)){
             // Prefer a diagonal only with a clear directional asymmetry in native samples.
             // Otherwise retain conventional horizontal/vertical or isotropic model.
             if(st.nativeScale&&st.noise<12&&st.diagDown-st.diagUp>.19&&st.diagDown>Math.max(st.spreadX,st.spreadY)+.10)flags|=DetailMode.DIAG_DOWN;
@@ -53,7 +64,7 @@ final class AutoTune {
         if((flags&DetailMode.BLUR_MASK)==0){
             int axes=DetailMode.axes(flags);
             int diag=DetailMode.diagonal(flags);double max=diag==1?st.diagDown:diag==-1?st.diagUp:axes==HORIZONTAL?st.spreadX:axes==VERTICAL?st.spreadY:Math.max(st.spreadX,st.spreadY);
-            flags|=st.nativeScale&&st.noise<10&&max>1.82?DetailMode.BLUR7:st.nativeScale&&st.noise<15&&max>1.66?DetailMode.BLUR5:DetailMode.BLUR3;
+            flags|=blurReliable(st)&&st.noise<10&&max>1.82?DetailMode.BLUR7:blurReliable(st)&&st.noise<15&&max>1.66?DetailMode.BLUR5:DetailMode.BLUR3;
         }
         return flags;
     }

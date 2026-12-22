@@ -157,3 +157,11 @@ GitHub Actions `.github/workflows/build.yml`: Android SDK 35, NDK r27d (27.3.137
 ## Sonuçların sınırı
 
 Görüntüde fiziksel olarak mevcut ayrıntılar belirginleştirilebilir; görünmeyen veya kaydedilmemiş veri gerçek delil olarak üretilemez. Aşırı keskinleştirme ve kontrast artefakt oluşturabilir. Orijinal video, hash ve inceleme kayıtlarını ayrıca muhafaza edin.
+
+## 4.4.0 — Doğrulanabilir performans ve güvenli aktarım
+- Kaynak kare dizini üzerinden en fazla 7 komşu kare, 48 MiB disk bütçeli PNG önbelleğine alınır. Kaynak sırası korunur; yaklaşık PTS araması yapılmaz. Yetersiz disk/çözünürlükte tek kare çözülür.
+- Otomatik bulanıklık yönü, yeterli kontrast/kenar ve düşük gürültü bulunan yerel örneklerle sınırlandırılır; manuel yön ve uzunluk korunur. Yüksek çözünürlükte 5 yerel konum örneklenir. Bu, fiziksel PSF ölçümü değildir.
+- Bellek bütçesi çok kare penceresini 15/9/5/3 seçeneklerinden güvenli olana indirir. Çözünürlük değişmez; istenen/etkin pencere önizleme ve dışa aktarım kayıtlarına yazılır. En küçük pencere bile sığmazsa kontrollü durur. Gerçek cihazın termal/RAM davranışı ayrıca doğrulanmalıdır.
+- SAF aktarımında kaynak boyutu ve SHA-256 yazılan veriyle karşılaştırılır; hedef tekrar okunabiliyorsa SHA-256, SHA-512 ve boyut doğrulanır. Okunamayan hedef kesin doğrulanmış sayılmaz. Eksik hedef otomatik silinmez; tekrar denemek için uygulamadaki geçerli geçici MP4 korunur (oturum süresince).
+- Bağımsız çevrimdışı doğrulama (Python 3, OpenSSL): `python3 tools/verify-receipt.py --receipt Dogrulama.zip --source kaynak.mp4 --output Net-Goruntu.mp4`. İmzalı manifest, her dosya, zincir ve kaynak/çıktı hashlerini kontrol eder. Önceden güvenilen anahtarın DER parmak izi biliniyorsa `--public-key-sha256 HEX` kullanılır. Aksi halde yalnız paketin iç tutarlılığı doğrulanır.
+- Üretim imzası: Actions manuel çalıştırmada `release=true` seçeneği kalıcı imza gizli değerlerini zorunlu kılar. Gizli anahtar repoya eklenmemelidir. Gizli değerler yoksa otomatik push derlemesi geçici test imzası kullanır ve eski APK üzerine kurulamayabilir.
