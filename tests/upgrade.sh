@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 D="$(mktemp -d)"; trap 'rm -rf "$D"' EXIT
 SRC=app/src/main/java/com/olgunteknoloji/netgoruntu
 mkdir -p "$D/classes"
-SOURCES=(tests/android/graphics/RectF.java tests/android/graphics/Bitmap.java tests/host-stubs/org/json/*.java "$SRC/TemporalFusion.java" "$SRC/Restoration.java" "$SRC/ComputeBackend.java" "$SRC/TargetTrack.java" "$SRC/SuperResolution.java" "$SRC/Recipe.java" "$SRC/Perspective.java" "$SRC/DetailMode.java" "$SRC/AutoTune.java" "$SRC/FrameFilters.java" "$SRC/PlaybackTiming.java" "$SRC/SourceAnalysis.java" "$SRC/FrameRanking.java" tests/com/olgunteknoloji/netgoruntu/FrameRankingTest.java tests/com/olgunteknoloji/netgoruntu/UpgradeTest.java)
+SOURCES=(tests/android/graphics/RectF.java tests/android/graphics/Bitmap.java tests/host-stubs/org/json/*.java "$SRC/TemporalFusion.java" "$SRC/Restoration.java" "$SRC/ComputeBackend.java" "$SRC/TargetTrack.java" "$SRC/SuperResolution.java" "$SRC/Recipe.java" "$SRC/Perspective.java" "$SRC/DetailMode.java" "$SRC/AutoTune.java" "$SRC/FrameFilters.java" "$SRC/PlaybackTiming.java" "$SRC/SourceAnalysis.java" "$SRC/PlateSearch.java" "$SRC/FrameRanking.java" tests/com/olgunteknoloji/netgoruntu/FrameRankingTest.java tests/com/olgunteknoloji/netgoruntu/UpgradeTest.java)
 if command -v javac >/dev/null; then javac -d "$D/classes" "${SOURCES[@]}"
 else java -m jdk.compiler/com.sun.tools.javac.Main -d "$D/classes" "${SOURCES[@]}"; fi
 java -cp "$D/classes" com.olgunteknoloji.netgoruntu.UpgradeTest
@@ -25,3 +25,4 @@ for mode in perspective compare; do
 done
 [[ "$(sha256sum "$D/in.mp4")" == "$hash" ]]
 echo 'PASS fixed perspective and independent original comparison with all frames and unchanged source.'
+

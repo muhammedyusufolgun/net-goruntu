@@ -39,6 +39,19 @@ public final class UpgradeTest {
         SourceAnalysis.Candidate tiny=SourceAnalysis.propose(dark,sw,sh,false);
         require(tiny!=null&&tiny.l<53&&tiny.r>28&&tiny.t<40&&tiny.b>34,"small dim text candidate absent");
         require(SourceAnalysis.propose(new byte[sw*sh],sw,sh,false)==null,"small flat area false positive");
+        // A very small dim rectangular target in a 1080x1920 source, not a real plate.
+        int fullW=1080,fullH=1920,px=518,py=1022,pw=32,ph=9;
+        byte[] large=new byte[fullW*fullH];Arrays.fill(large,(byte)40);
+        for(int j=py;j<py+ph;j++)for(int i=px;i<px+pw;i++)large[j*fullW+i]=(byte)((i-px)%5==2&&j>py&&j<py+ph-1?47:107);
+        List<PlateSearch.Hit> proposals=PlateSearch.find(large,fullW,fullH,0,0,fullW,fullH,false,f->{});
+        require(proposals.stream().anyMatch(hit->hit.l<=px+4&&hit.r>=px+pw-4&&hit.t<=py+2&&hit.b>=py+ph-2),"native high-res tiny candidate absent");
+        require(PlateSearch.find(new byte[1080*1920],1080,1920,0,0,1080,1920,false,f->{}).isEmpty(),"flat scene false positive");
+        byte[] box=new byte[100*44];Arrays.fill(box,(byte)40);
+        for(int j=7;j<37;j++)for(int i=9;i<91;i++)box[j*100+i]=(byte)170;
+        float[] corners=PlateSearch.cornerProposal(box,100,44);
+        require(corners!=null&&Perspective.valid(corners)&&Math.abs(corners[0]-.09)<.04&&Math.abs(corners[1]-7/44f)<.07,"native edge corner proposal");
+        require(PlateSearch.cornerProposal(new byte[100*44],100,44)==null,"flat source corner hallucination");
+        System.out.println("PASS native tiled proposal for 32x9 low-light region in 1080x1920; flat source rejected.");
         System.out.println("PASS low-light 84x66 selected region candidate (synthetic).");
         System.out.println("PASS window cycle, diagonal model, validated four corners, source-only candidate (synthetic IoU "+overlap+"), native quality indicators.");
     }

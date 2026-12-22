@@ -18,7 +18,7 @@ final class SuperResolution {
     static final String MODEL="bounded_multiframe_backprojection_2x_v1";
     static boolean supported(int w,int h){return w>=16&&h>=16&&w%2==0&&h%2==0&&(long)w*h<=MAX_SOURCE_PIXELS;}
     /** Even I420 crop retaining a bounded native-pixel context for registration.
-     * Local reconstruction is used for fixed selected areas only. */
+     * Local reconstruction uses a fixed preview region or a verified tracked region. */
     static TemporalFusion.Area localPatch(int w,int h,TemporalFusion.Area roi){
         if(roi==null||w<16||h<16||(roi.l|roi.t|roi.r|roi.b)%2!=0||roi.l<0||roi.t<0||roi.r>w||roi.b>h)return null;
         int rw=roi.r-roi.l,rh=roi.b-roi.t;

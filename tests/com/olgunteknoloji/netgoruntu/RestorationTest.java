@@ -177,6 +177,37 @@ public final class RestorationTest {
         require(stopped,"unsafe memory budget allowed");
         System.out.println("PASS exact frame cache, disk budget and adaptive heap window.");
     }
+    static void trackedLocalVideo(File dir,File ffmpeg,File ffprobe)throws Exception{
+        int w=1280,h=720,n=4,x=500,y=300,cw=84,ch=66;
+        File src=new File(dir,"tracked-local-source.mkv"),idx=new File(dir,"tracked-local-index.bin"),diag=new File(dir,"tracked-local.log");
+        try(OutputStream out=new BufferedOutputStream(new FileOutputStream(src))){
+            TemporalMatroska mux=new TemporalMatroska(out,w,h,1,10);
+            for(int frame=0;frame<n;frame++){
+                byte[] data=new byte[TemporalFusion.size(w,h)];Arrays.fill(data,0,w*h,(byte)45);Arrays.fill(data,w*h,data.length,(byte)128);
+                if(frame<3)for(int j=0;j<ch;j++)for(int i=0;i<cw;i++){
+                    int v=(int)(98+31*Math.sin(i*.17+j*.21)+24*Math.cos(i*.33-j*.19)+10*Math.sin(i*.71+j*.53));
+                    data[(y+j)*w+x+i+frame*4]=(byte)v;
+                }
+                mux.frame(frame*1000L,data);
+            }
+        }
+        try(DataOutputStream out=new DataOutputStream(new FileOutputStream(idx))){for(int i=0;i<n;i++){out.writeDouble(i*.1);out.writeDouble(i*.1);out.writeLong(-1);out.writeBoolean(true);out.writeChar('I');out.writeInt(i);}}
+        byte[] before=Files.readAllBytes(src.toPath());
+        FfEngine e=new FfEngine(ffmpeg,ffprobe);e.begin();FfEngine.Meta m=new FfEngine.Meta();m.fps=10;m.start=0;m.width=w;m.height=h;m.container="matroska";
+        Recipe r=new Recipe(0,0,0,65,0,false,false,false,0,new RectF((x+4)/(float)w,y/(float)h,(x+4+cw)/(float)w,(y+ch)/(float)h),Collections.emptyList(),0,n-1,false,1,TemporalFusion.FLAG|SuperResolution.FLAG|SuperResolution.LOCAL|Restoration.WIENER|DetailMode.DETAIL|DetailMode.HORIZONTAL|DetailMode.BLUR3).withTracking(1).alignCrop(w,h);
+        require(r.localSuperEnabled(),"local SR incompatible with tracking");
+        String summary=e.temporalFrame(src,m,r,1,n,w,h,new File(dir,"tracked-local.yuv"),diag);
+        require(summary.contains("2× yerel alan"),"tracked preview not local");
+        File log=new File(dir,"tracked-local.tsv");
+        e.temporalTranscode(src,m,r,false,true,w,h,idx,new File(dir,"tracked-local.mp4"),diag,log,(f,l)->{});
+        List<String> lines=Files.readAllLines(log.toPath());
+        require(lines.size()==n+1,"tracked-local audit frame count");
+        String[] first=lines.get(1).split("\t"),center=lines.get(2).split("\t"),last=lines.get(4).split("\t");
+        require(first[10].equals("valid")&&center[10].equals("valid"),"tracking did not verify anchor/neighbour");
+        require(last[10].equals("held")&&last[15].equals("0")&&last[16].equals("0"),"tracked loss was restored");
+        require(Arrays.equals(before,Files.readAllBytes(src.toPath())),"tracked local source changed");
+        System.out.println("PASS moving 1280x720 local tracked preview/export, loss preserves crop and disables restoration.");
+    }
     static void localVideo(File dir,File ffmpeg,File ffprobe)throws Exception{
         int w=1280,h=720,n=4,x=500,y=300,cw=84,ch=66;
         TemporalFusion.Area roi=new TemporalFusion.Area(x,y,x+cw,y+ch),patch=SuperResolution.localPatch(w,h,roi);
@@ -204,7 +235,7 @@ public final class RestorationTest {
     }
     public static void main(String[] args)throws Exception{
         restoration();
-        if(args.length==3){video(new File(args[0]),new File(args[1]),new File(args[2]));largeVideo(new File(args[0]),new File(args[1]),new File(args[2]));performance(new File(args[0]),new File(args[1]),new File(args[2]));localVideo(new File(args[0]),new File(args[1]),new File(args[2]));}
+        if(args.length==3){video(new File(args[0]),new File(args[1]),new File(args[2]));largeVideo(new File(args[0]),new File(args[1]),new File(args[2]));performance(new File(args[0]),new File(args[1]),new File(args[2]));localVideo(new File(args[0]),new File(args[1]),new File(args[2]));trackedLocalVideo(new File(args[0]),new File(args[1]),new File(args[2]));}
     }
 }
 

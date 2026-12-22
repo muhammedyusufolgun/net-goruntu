@@ -353,9 +353,16 @@ final class FfEngine {
     }
     List<String> temporalTranscode(File source,Meta meta,Recipe r,boolean presentation,boolean comparison,int w,int h,File idx,File out,File diag,File audit,Progress progress)throws Exception{
         if(r.first!=0)throw new IOException("Çok kare: başlangıç karesi sıfır olmalıdır.");
-        check();TemporalFusion.Area patch=localPatch(r,w,h);boolean local=patch!=null;
+        check();boolean trackedLocal=r.localSuperEnabled()&&r.trackingEnabled();TemporalFusion.Area patch=trackedLocal?null:localPatch(r,w,h);boolean local=patch!=null;
         int dw=local?patch.r-patch.l:w,dh=local?patch.b-patch.t:h;
-        int total=r.last+1,size=TemporalFusion.size(dw,dh);int radius=effectiveRadius(r,dw,dh);lastEffectiveTemporalWindow=2*radius+1;
+        int total=r.last+1,size=TemporalFusion.size(dw,dh);int radius;
+        if(trackedLocal){
+            TemporalFusion.Area context=localPatch(r,w,h);
+            long heap=Runtime.getRuntime().maxMemory(),reserve=(r.restorationEnabled()?56L*1024*1024:0)+20L*TemporalFusion.size(Math.min(w&~1,(temporalArea(r,w,h).r-temporalArea(r,w,h).l)+160),Math.min(h&~1,(temporalArea(r,w,h).b-temporalArea(r,w,h).t)+160));
+            radius=-1;for(int n:new int[]{7,4,2,1})if(n<=r.temporalRadius()&&(long)size*(2*n+1+5)+reserve<=heap*.60){radius=n;break;}
+            if(radius<0)throw new IOException("Takipli 2× için bellek yetersiz. Hedef takibini kapatıp tek alanı inceleyin.");
+        }else radius=effectiveRadius(r,dw,dh);
+        lastEffectiveTemporalWindow=2*radius+1;
         if(r.trackingEnabled()&&presentation&&!r.masks.isEmpty())throw new IOException("Hedef takibi ile sunum maskesi birlikte uygulanamaz. Maskeyi kapatın veya takibi kaldırın.");
         lastTrackValid=0;lastRestorationAreaFallbackFrames=0;lastCpuPasses=0;lastGpuPasses=0;lastGpuFull=0;lastGpuSamples=0;lastGpuDiscarded=0;lastComputeStatus="";
         TargetTrack.Point[] track=r.trackingEnabled()?trackPlan(source,meta,r,w,h,total,diag,(f,l)->progress.update(.25*f,l)):null;
@@ -403,19 +410,30 @@ final class FfEngine {
                     int center=i-base;
                     TargetTrack.Point point=track==null?null:track[i];
                     if(point!=null)roi=new TemporalFusion.Area(point.x,point.y,point.x+cropW,point.y+cropH);
+                    TemporalFusion.Area dynamicPatch=trackedLocal?SuperResolution.localPatch(w,h,roi):null;
+                    TemporalFusion.Area actual=relativeArea(roi,dynamicPatch);
+                    int actualW=dynamicPatch==null?dw:dynamicPatch.r-dynamicPatch.l,actualH=dynamicPatch==null?dh:dynamicPatch.b-dynamicPatch.t;
+                    List<byte[]> observations=window;
+                    if(trackedLocal){
+                        if(dynamicPatch==null)throw new IOException("Takipli yerel alan sınırı.");
+                        observations=new ArrayList<>(window.size());
+                        byte[] central=cropLocal(window.get(center),w,h,dynamicPatch,1);
+                        for(int j=0;j<window.size();j++)observations.add(j==center||!track[base+j].valid?central:cropLocal(window.get(j),w,h,dynamicPatch,1));
+                    }
                     TemporalFusion.Result result=point!=null&&!point.valid?
-                        new TemporalFusion.Result(scale==2?SuperResolution.upscale(window.get(center),w,h):window.get(center),new int[window.size()],0,0):
-                        reconstruct(window,center,dw,dh,roi,r,backend);
+                        new TemporalFusion.Result(scale==2?SuperResolution.upscale(observations.get(center),actualW,actualH):observations.get(center),new int[observations.size()],0,0):
+                        reconstruct(observations,center,actualW,actualH,actual,r,backend);
                     At at=frameAt(idx,i);boolean fallback=!known||!Double.isFinite(at.pts);
                     long tick=fallback?(prior<0?0:prior+Math.max(1,Math.round(step*TemporalMatroska.TICKS_PER_SECOND))):Math.round((at.pts-first.pts)*TemporalMatroska.TICKS_PER_SECOND);
                     if(tick<=prior||tick<0){tick=prior+Math.max(1,Math.round(step*TemporalMatroska.TICKS_PER_SECOND));fallback=true;}
                     if(refInput!=null)readRaw(refInput,rawReference);
                     byte[] original=rawReference==null?window.get(center):rawReference;
-                    if(comparison&&r.superEnabled())original=SuperResolution.upscale(original,dw,dh);
+                    if(comparison&&trackedLocal)original=cropLocal(original,w,h,dynamicPatch,1);
+                    if(comparison&&r.superEnabled())original=SuperResolution.upscale(original,actualW,actualH);
                     byte[] processed=result.pixels;
-                    if(local){
-                        processed=cropLocal(processed,dw,dh,roi,scale);
-                        if(comparison)original=cropLocal(original,dw,dh,roi,scale);
+                    if(local||trackedLocal){
+                        processed=cropLocal(processed,actualW,actualH,actual,scale);
+                        if(comparison)original=cropLocal(original,actualW,actualH,actual,scale);
                     }else if(point!=null){
                         processed=TargetTrack.crop(processed,w*scale,h*scale,point.x*scale,point.y*scale,cropW*scale,cropH*scale);
                         if(comparison)original=TargetTrack.crop(original,w*scale,h*scale,point.x*scale,point.y*scale,cropW*scale,cropH*scale);

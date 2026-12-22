@@ -1,6 +1,13 @@
-# Net Görüntü – Video Çözümleyici 5.1.0
+# Net Görüntü – Video Çözümleyici 5.2.0
 
 Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır.
+
+## 5.2.0 hedefli plaka çözümleme
+- **Plaka** inceleme hedefi ve **Plaka çözümle** düğmesi: mevcut karede aday arar. Büyük bir kaynak küçültüldüğünde kaybolabilecek küçük bölgeler için 224×224 örtüşen yerel kaynak taraması (en fazla 240 alan) ve büyük adaylar için düşük çözünürlüklü kapsam geçişi kullanılır. En çok altı aday sunulur, gerçek plaka olduğuna kullanıcı karar verir. Geometri araması OCR değildir; alakasız yazı/ızgara adayları veya kaçırılan plakalar mümkündür.
+- Onaylanan plaka bölgesinde mevcut karenin ±45 komşu karesi, yalnız eşleşen hedef korunarak kaynak ayrıntı puanına göre sıralanır. En iyi bulunan kaynak kare seçilir; hedef kaybından sonra yeniden kilitlenmez. Daha geniş kapsam için **Net kareler** kullanılabilir. Puan okunabilirlik olasılığı değildir; gerçek kaynak piksel boyutu ve düşük ayrıntı uyarısı ayrıca gösterilir.
+- Uygun sabit veya takipli küçük alanlarda 2× yerel çok kare çözümleme. Takipli video dışa aktarımında her karenin doğrulanmış hedef çevresi ayrı işlenir; kayıp karelerde son doğrulanan konum tutulur, birleşim ve gelişmiş kurtarma yapılmaz. Tam kaynak kare tamponları ve geri takip için geçici depolama kullanılır; bellek, alan ve termal sınırları geçerlidir. Maskeler ve sabit perspektif varken otomatik takip/yerel yol sınırlıdır.
+- Perspektif düğmesi, yeterince tutarlı dört kenar bulunursa kaynak üzerinde köşe öneri çizgilerini gösterir; açık onay olmadan dönüşüm uygulamaz. Aksi durumda elle dört köşe seçimi kullanılır. Sabit perspektif ve hareketli takip aynı anda kullanılmaz; değişen açı her karede doğrulama gerektirir.
+- Testler: 1080×1920 kaynakta 32×9 düşük kontrastlı sentetik hedef, düz görüntüde aday/köşe reddi, kaynak kenarı köşe önerisi; hareketli 1280×720 görüntüde 84×66 takipli alanın 2× önizleme/karşılaştırma MP4 çıktısı, takip kaybında kurtarma yapılmaması, tüm karelerin/timestamp ve orijinal dosyanın korunması. Gerçek kamera kayıtları ve fiziksel cihaz performansı ayrıca sınanmalıdır.
 
 ## 5.1.0 plaka odaklı kaynak ayrıntısı
 - Net kareler, gerçek çözücüden gelen I420 karelerin luma düzlemini doğru değerlendirir; karakterleri tahmin etmek yerine kaynak ayrıntısı yüksek kareleri sıralar.

@@ -50,7 +50,7 @@ public final class MainActivity extends Activity {
             this.crop=crop==null?null:new RectF(crop);this.masks=new ArrayList<>();for(RectF m:masks)this.masks.add(new RectF(m));
         }
     }
-    static final class Preview {Bitmap full,ref,processed;Recipe recipe;String temporalSummary="",quality="";double pixelDiff=-1;}
+    static final class Preview {Bitmap full,ref,processed;Recipe recipe;String temporalSummary="",quality="",plateQuality="";double pixelDiff=-1;}
     int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(1);return l;}
     LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setOrientation(0);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
@@ -66,7 +66,7 @@ public final class MainActivity extends Activity {
     }
     void equal(LinearLayout r,Button... buttons){for(int i=0;i<buttons.length;i++){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(42),1);if(i>0)lp.leftMargin=dp(5);r.addView(buttons[i],lp);}}
     Button profile(String name,int flag){
-        Button b=button(name,false,()->{if(!busy){profiles^=flag;if((flag&(AutoTune.HORIZONTAL|AutoTune.VERTICAL))!=0)profiles&=~(DetailMode.DIAG_DOWN|DetailMode.DIAG_UP);updateProfiles();requestPreview(false,true);}});profileButtons.put(b,flag);return b;
+        Button b=button(name,false,()->{if(!busy){profiles^=flag;if((flag&(AutoTune.HORIZONTAL|AutoTune.VERTICAL))!=0)profiles&=~(DetailMode.DIAG_DOWN|DetailMode.DIAG_UP);updateProfiles();if(flag==AutoTune.PLATE&&(profiles&flag)!=0&&loaded&&crop==null)findPlateCandidate();else requestPreview(false,true);}});profileButtons.put(b,flag);return b;
     }
     Button directionProfile(String label,int flag,String help){
         Button b=profile(label,flag);b.setContentDescription(label+". "+help);
@@ -113,7 +113,7 @@ public final class MainActivity extends Activity {
             bright.setProgress(100+preset.b);contrast.setProgress(100+preset.c);gamma.setProgress(100+preset.g);
             sharp.setProgress(100+preset.s);noise.setProgress(100+preset.n);
         }finally{settingControls=false;}
-        updateProfiles();effective.setText(loaded?"Yeni profil hazırlanıyor…":"Dosya seçildiğinde uygulanacak.");requestPreview(false,true);
+        updateProfiles();effective.setText(loaded?"Yeni profil hazırlanıyor…":"Dosya seçildiğinde uygulanacak.");if(goal==AnalysisPreset.PLATE&&loaded)findPlateCandidate();else requestPreview(false,true);
     }
     void changeBlur(){if(busy)return;if(!DetailMode.active(profiles))profiles|=AutoTune.DETAIL;profiles=DetailMode.nextBlur(profiles);updateProfiles();requestPreview(false,true);}
     void addFilterRow(LinearLayout panel,Button... buttons){LinearLayout r=row();equal(r,buttons);add(panel,r,-2);space(panel,5);}
@@ -200,11 +200,11 @@ public final class MainActivity extends Activity {
         addFilterRow(detail,groupAction("Net kareler",this::findSharp),detailPixel);
         add(filters,detail,-2);
 
-        LinearLayout plate=goalPanel(AnalysisPreset.PLATE,"Plaka ve yazı inceleme","Önce plaka alanını seçin; Net kareler ile en iyi kaynak kareyi bulun.");
+        LinearLayout plate=goalPanel(AnalysisPreset.PLATE,"Plaka ve yazı inceleme","Plaka çözümle: alanı doğrulayın, en net komşu kare otomatik seçilsin.");
         addFilterRow(plate,profile("Plaka",AutoTune.PLATE),profile("Yazı",AutoTune.TEXT),profile("Netlik",AutoTune.DETAIL));
         addFilterRow(plate,multiButton(),profile("Gri ton",AutoTune.GRAY));addWindow(plate);addRestoration(plate);
         addDirection(plate);
-        addFilterRow(plate,groupAction("Plaka adayı bul",this::findPlateCandidate),groupAction("Alan seç",()->select(false)));
+        addFilterRow(plate,groupAction("Plaka çözümle",this::findPlateCandidate),groupAction("Alan seç",()->select(false)));
         addFilterRow(plate,groupAction("Net kareler",this::findSharp),groupAction("Perspektif",this::beginPerspective));
         Button pixel=makePixelButton();groupActions.add(pixel);add(plate,pixel,36);space(plate,5);add(plate,trackButton(),38);space(plate,5);
         add(filters,plate,-2);
@@ -298,7 +298,7 @@ public final class MainActivity extends Activity {
         viewer=new CompareView(this);viewer.listener=new CompareView.Listener(){
             public void zoomChanged(float z){zoomLabel.setText(Math.round(z*100)+"%");}
             public void perspective(float[] q){if(!loaded||busy)return;try{perspective=new Perspective(q);updateMaskControls();requestPreview(true,true);}catch(IllegalArgumentException e){Toast.makeText(MainActivity.this,e.getMessage(),Toast.LENGTH_LONG).show();}}
-            public void region(RectF r){if(!loaded||busy)return;if(selectMask){masks.add(new RectF(r));maskPresentation=false;}else{crop=new RectF(r);perspective=null;trackAnchor=-1;}selectMask=false;updateMaskControls();requestPreview(true,true);}
+            public void region(RectF r){if(!loaded||busy)return;boolean runPlate=plateManualPending&&!selectMask;plateManualPending=false;if(selectMask){masks.add(new RectF(r));maskPresentation=false;}else{crop=new RectF(r);perspective=null;trackAnchor=-1;}selectMask=false;updateMaskControls();if(runPlate)beginPlateRanking();else requestPreview(true,true);}
         };
         imagePanel=new FrameLayout(this);imagePanel.setBackgroundColor(0xff0e1d30);
         playback=new ZoomPlayer(this);imagePanel.addView(playback,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
@@ -521,6 +521,7 @@ public final class MainActivity extends Activity {
     void move(int delta){if(!loaded||busy)return;current=Math.max(0,Math.min(frames-1,current+delta));timeline.setProgress(current);updateFrameText();requestPreview(false,false);}
     void seekExact(){EditText input=new EditText(this);input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);input.setHint("1 – "+frames);new AlertDialog.Builder(this).setTitle("Kare numarası").setView(input).setPositiveButton("Git",(d,w)->{try{int n=Integer.parseInt(input.getText().toString());if(n>=1&&n<=frames){current=n-1;timeline.setProgress(current);updateFrameText();requestPreview(false,false);}}catch(Exception ignored){}}).setNeutralButton(new File(evidence.dir,FfEngine.FAST_HASH_FILE).isFile()?"Dizini yenile":"Hızlı dizin",(d,w)->buildFastIndex()).setNegativeButton("Vazgeç",null).show();}
     void select(boolean mask){
+        plateManualPending=false;
         if(!loaded||busy)return;cancelFilterRestart();viewer.cancelPerspective();stopPlayback();if(shownFrame!=current||viewer.original==null){Toast.makeText(this,"Kare hazırlanıyor.",Toast.LENGTH_SHORT).show();return;}
         if(crop!=null||rotation!=0){new AlertDialog.Builder(this).setMessage("Alan seçimi tam, döndürülmemiş kare üzerinde yapılır. Önce kırpmayı kaldırın ve döndürmeyi 0° konumuna getirin.").setPositiveButton("Tamam",null).show();return;}
         selectMask=mask;setViewMode(0);viewer.selecting=true;region.setText(mask?"Yalnızca sunum kopyasında gizlenecek bölgeyi sürükleyin.":"Kırpılacak bölgeyi görüntü üzerinde sürükleyin.");
@@ -544,7 +545,7 @@ public final class MainActivity extends Activity {
         int sw=rawBitmap.getWidth(),sh=rawBitmap.getHeight();
         if((resolved&TemporalFusion.FLAG)!=0&&DetailMode.textual(resolved)){
             if(SuperResolution.supported(sw,sh))resolved|=SuperResolution.FLAG;
-            else if(in.crop!=null&&(in.flags&TargetTrack.FLAG)==0&&in.masks.isEmpty()){
+            else if(in.crop!=null&&in.masks.isEmpty()){
                 int l=Math.max(0,Math.min(sw-2,Recipe.evenFloor(in.crop.left,sw))),t=Math.max(0,Math.min(sh-2,Recipe.evenFloor(in.crop.top,sh)));
                 int rw=Math.max(2,Math.min((sw-l)&~1,Recipe.evenFloor(in.crop.width(),sw))),rh=Math.max(2,Math.min((sh-t)&~1,Recipe.evenFloor(in.crop.height(),sh)));
                 if(SuperResolution.localPatch(sw,sh,new TemporalFusion.Area(l,t,l+rw,t+rh))!=null)resolved|=SuperResolution.FLAG|SuperResolution.LOCAL;
@@ -599,6 +600,10 @@ public final class MainActivity extends Activity {
             x.quality=String.format(Locale.US,"Kenar enerjisi %.0f→%.0f • Uç ton %.1f→%.1f%%",qa.edge,qb.edge,qa.clipped,qb.clipped).replace('.',',');
         }else x.quality="Geometri/maske değişti; piksel kalite karşılaştırması yok.";
         if(matched!=x.processed)matched.recycle();
+        if((in.flags&AutoTune.PLATE)!=0&&in.crop!=null&&x.ref.getWidth()*((long)x.ref.getHeight())<=120000){
+            FrameRanking.Quality q=FrameRanking.measure(luma(x.ref),x.ref.getWidth(),x.ref.getHeight(),0,0,x.ref.getWidth(),x.ref.getHeight());
+            if(q!=null)x.plateQuality=String.format(Locale.US,"\nKaynak ayrıntı puanı %.1f/100 • %s",q.score,PlateSearch.limit(x.ref.getHeight(),q.score));
+        }
         return x;
     }
     void requestPreview(boolean reset,boolean reveal){
@@ -616,10 +621,10 @@ public final class MainActivity extends Activity {
             postUi(()->{previewRunning=false;if(!busy&&!videoVisible&&loaded&&evidence==in.ec&&current==in.frame&&token==revision){
                 shownFrame=in.frame;
                 String size=x.ref.getWidth()+"×"+x.ref.getHeight()+" px";
-                String sourceNotice=(in.crop!=null||(in.flags&(AutoTune.PLATE|AutoTune.TEXT))!=0)&&x.ref.getWidth()<160?"\nDüşük kaynak ayrıntısı: plakayı tek başına seçip Net kareler ile videoyu tarayın. Büyütme yeni harf bilgisi değildir.":"";
+                String sourceNotice=(in.flags&AutoTune.PLATE)!=0?(in.crop==null?"\nPlaka çözümle ile hedef bölgesini seçin.": "\n"+(x.ref.getHeight()<24?"Küçük kaynak plaka alanı; karakterler doğrulanamayabilir.":"Karakter doğrulaması yapılmadı.")+" Büyütme yeni harf bilgisi değildir."):"";
                 String count=!x.recipe.temporalRequested()||x.temporalSummary.isEmpty()?"Tek kare":x.temporalSummary.split(" ")[0]+" kaynak kare";
                 int srStatus=x.temporalSummary.indexOf("2×: ");if(srStatus<0)srStatus=x.temporalSummary.indexOf("Kurtarma: ");
-                comparisonInfo.setText(size+(x.recipe.superEnabled()?" → "+x.processed.getWidth()+"×"+x.processed.getHeight()+" örnekleme":"")+" • "+count+(x.pixelDiff>=0?" • Piksel farkı "+String.format(Locale.US,"%.1f",x.pixelDiff).replace('.',',')+"/255":"")+(srStatus>=0?"\n"+x.temporalSummary.substring(srStatus):x.ref.getWidth()<64||x.ref.getHeight()<20?"\nKüçük kaynak alanı; karakterler doğrulanamayabilir.":"")+sourceNotice);
+                comparisonInfo.setText(size+(x.recipe.superEnabled()?" → "+x.processed.getWidth()+"×"+x.processed.getHeight()+" örnekleme":"")+" • "+count+(x.pixelDiff>=0?" • Piksel farkı "+String.format(Locale.US,"%.1f",x.pixelDiff).replace('.',',')+"/255":"")+(srStatus>=0?"\n"+x.temporalSummary.substring(srStatus):x.ref.getWidth()<64||x.ref.getHeight()<20?"\nKüçük kaynak alanı; karakterler doğrulanamayabilir.":"")+sourceNotice+x.plateQuality);
                 comparisonInfo.setVisibility(View.VISIBLE);viewer.presentation=in.presentation;viewer.temporal=x.recipe.temporalRequested();viewer.superSample=x.recipe.superEnabled();viewer.setImages(x.ref,x.processed,reset);state.setText("Orijinal "+x.full.getWidth()+"×"+x.full.getHeight()+" • İşlenmiş "+x.processed.getWidth()+"×"+x.processed.getHeight());
                 Recipe r=x.recipe;effective.setText((x.temporalSummary.isEmpty()?"":x.temporalSummary+"\n")+"Kaynak alan "+x.ref.getWidth()+"×"+x.ref.getHeight()+" px • "+(r.superEnabled()?"2× alt piksel çözümleme • ":"")+(r.restorationEnabled()?"İstenen: "+Restoration.label(r.profiles)+" • "+DetailMode.directionLabel(r.profiles)+" • "+DetailMode.blurSize(r.profiles)+" px • ":!r.superEnabled()&&DetailMode.active(r.profiles)?DetailMode.directionLabel(r.profiles)+" ters filtre • "+DetailMode.blurSize(r.profiles)+" px • ":"")+"Etkin: Parlaklık "+r.brightness+" • Kontrast "+r.contrast+" • Gama "+r.gamma+" • Netlik "+r.sharpness+" • Gürültü "+r.noise+(r.speed<1?" • "+PlaybackTiming.speedLabel(r.speed):"")+"\n"+x.quality);
                 progressLabel.setText(token==revision?"Kare hazır":"Canlı filtre uygulanıyor…");progress.setIndeterminate(token!=revision);if(token==revision)progress.setProgress(100);
@@ -636,39 +641,65 @@ public final class MainActivity extends Activity {
         for(int y=0;y<h;y++){b.getPixels(row,0,w,0,y,w,1);for(int x=0;x<w;x++)result[y*w+x]=(byte)FrameFilters.lum(row[x]);}
         return result;
     }
+    boolean plateManualPending=false;
+    void selectPlateManually(){select(false);plateManualPending=viewer.selecting;}
     void findPlateCandidate(){
-        if(!loaded||busy)return;final Input in=snapshot();start("Dikdörtgen yazı alanı aranıyor…");
+        if(!loaded||busy)return;
+        if(maskPresentation||perspective!=null){Toast.makeText(this,"Otomatik plaka çözümleme için sunum maskesini ve sabit perspektifi kapatın.",Toast.LENGTH_LONG).show();requestPreview(false,false);return;}
+        if(crop!=null){
+            new AlertDialog.Builder(this).setTitle("Plaka hedefi")
+                .setItems(new String[]{"Seçili alanı plaka olarak kullan","Seçili alanda plaka ara","Tam kaynak karede plaka ara"},(d,i)->{if(i==0)beginPlateRanking();else scanPlate(i==1);})
+                .setNegativeButton("Vazgeç",(d,i)->requestPreview(false,false)).show();
+        }else scanPlate(false);
+    }
+    void scanPlate(boolean selected){
+        if(!loaded||busy)return;final Input in=snapshot();start("Kaynak çözünürlükte plaka adayları aranıyor…");
         work.execute(()->{try{
-            ensureRaw(in,engine);Bitmap raw=rawBitmap;
-            int w=raw.getWidth(),h=raw.getHeight(),ox=0,oy=0,aw=w,ah=h;
-            if(in.crop!=null){ox=Math.max(0,Math.min(w-1,Math.round(in.crop.left*w)));oy=Math.max(0,Math.min(h-1,Math.round(in.crop.top*h)));
-                aw=Math.max(1,Math.min(w-ox,Math.round(in.crop.width()*w)));ah=Math.max(1,Math.min(h-oy,Math.round(in.crop.height()*h)));}
-            Bitmap area=in.crop==null?raw:Bitmap.createBitmap(raw,ox,oy,aw,ah);
-            float scale=Math.min(1f,850f/Math.max(aw,ah));int sw=Math.max(1,Math.round(aw*scale)),sh=Math.max(1,Math.round(ah*scale));
-            Bitmap small=scale==1?area:Bitmap.createScaledBitmap(area,sw,sh,true);
-            SourceAnalysis.Candidate c=SourceAnalysis.propose(luma(small),sw,sh,in.crop==null);
-            if(small!=area)small.recycle();if(area!=raw)area.recycle();
-            if(c==null){postUi(()->{finish("Plaka adayı bulunamadı");Toast.makeText(this,"Mevcut alanı kaldırarak tekrar arayın veya plakayı elle işaretleyin.",Toast.LENGTH_LONG).show();requestPreview(false,false);});return;}
-            int l=Math.max(0,ox+(int)Math.floor((c.l-2)*aw/(double)sw)),t=Math.max(0,oy+(int)Math.floor((c.t-2)*ah/(double)sh));
-            int r=Math.min(w,ox+(int)Math.ceil((c.r+2)*aw/(double)sw)),b=Math.min(h,oy+(int)Math.ceil((c.b+2)*ah/(double)sh));
-            RectF candidate=new RectF(l/(float)w,t/(float)h,r/(float)w,b/(float)h);
-            Bitmap thumbnail=Bitmap.createBitmap(raw,l,t,r-l,b-t);
-            postUi(()->{
-                finish("Olası yazı alanı bulundu");
-                ImageView image=new ImageView(this);image.setImageBitmap(thumbnail);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setAdjustViewBounds(true);image.setMaxHeight(dp(220));
-                new AlertDialog.Builder(this).setTitle("Olası plaka alanı • "+(r-l)+"×"+(b-t)+" px")
-                        .setMessage("Yalnızca görüntü ipuçlarıyla bulunan adaydır. Plaka olduğu doğrulanmamıştır. Siz kontrol edin.")
-                        .setView(image).setPositiveButton("Alanı kullan",(d,which)->{
-                            crop=candidate;trackAnchor=-1;perspective=null;rotation=0;profiles|=AutoTune.PLATE;updateProfiles();updateMaskControls();requestPreview(true,true);
-                        }).setNegativeButton("Vazgeç",(d,which)->requestPreview(false,false)).show();
-            });
-        }catch(Exception|OutOfMemoryError e){postUi(()->fail(e instanceof Exception?(Exception)e:new IOException("Aday arama bellek sınırı.")));}});
+            ensureRaw(in,engine);Bitmap raw=rawBitmap;int w=raw.getWidth(),h=raw.getHeight();
+            int l=0,t=0,r=w,b=h;
+            if(selected&&in.crop!=null){l=Math.max(0,Math.round(in.crop.left*w));t=Math.max(0,Math.round(in.crop.top*h));r=Math.min(w,Math.round(in.crop.right*w));b=Math.min(h,Math.round(in.crop.bottom*h));}
+            List<PlateSearch.Hit> hits=PlateSearch.find(luma(raw),w,h,l,t,r,b,selected,f->{engine.check();report(f,"Kaynak çözünürlükte plaka adayları aranıyor");});
+            JSONArray audit=new JSONArray();for(PlateSearch.Hit hit:hits)audit.put(new JSONObject().put("x",hit.l).put("y",hit.t).put("width",hit.width()).put("height",hit.height()).put("geometry_score",hit.score));
+            in.ec.append("PLATE_REGION_PROPOSALS",new JSONObject().put("frame_zero_based",in.frame).put("algorithm",PlateSearch.MODEL).put("candidates",audit).put("recognition",false));
+            if(hits.isEmpty()){postUi(()->{finish("Plaka adayı bulunamadı");new AlertDialog.Builder(this).setTitle("Plaka alanı bulunamadı").setMessage("Kaynakta güvenli bir aday seçilemedi. Plakayı elle işaretleyin; ardından ayrıntılı kare taraması başlatılacaktır.").setPositiveButton("Alan seç",(d,i)->selectPlateManually()).setNegativeButton("Vazgeç",(d,i)->requestPreview(false,false)).show();});return;}
+            List<Bitmap> thumbs=new ArrayList<>();for(PlateSearch.Hit hit:hits){Bitmap sub=Bitmap.createBitmap(raw,hit.l,hit.t,hit.width(),hit.height());float f=Math.min(1f,480f/Math.max(sub.getWidth(),sub.getHeight()));Bitmap thumb=f==1?sub:Bitmap.createScaledBitmap(sub,Math.max(1,Math.round(sub.getWidth()*f)),Math.max(1,Math.round(sub.getHeight()*f)),true);if(thumb!=sub&&sub!=raw)sub.recycle();thumbs.add(thumb);}
+            postUi(()->{finish("Olası plaka alanları bulundu");showPlateHit(in,hits,thumbs,w,h,0);});
+        }catch(Exception|OutOfMemoryError e){postUi(()->fail(e instanceof Exception?(Exception)e:new IOException("Plaka arama bellek sınırı.")));}});
+    }
+    void showPlateHit(Input in,List<PlateSearch.Hit> hits,List<Bitmap> thumbs,int w,int h,int index){
+        if(!loaded||busy||in.ec!=evidence||current!=in.frame)return;
+        PlateSearch.Hit hit=hits.get(index);ImageView image=new ImageView(this);image.setImageBitmap(thumbs.get(index));image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setAdjustViewBounds(true);image.setMaxHeight(dp(240));
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Olası plaka "+(index+1)+"/"+hits.size()+" • "+hit.width()+"×"+hit.height()+" px")
+            .setMessage("Bu yalnız kaynak görüntüden bulunan geometrik adaydır. Doğru plaka ise onaylayın. En net komşu kare otomatik seçilecek.").setView(image)
+            .setPositiveButton("Plakayı çözümle",(d,i)->{crop=new RectF(hit.l/(float)w,hit.t/(float)h,hit.r/(float)w,hit.b/(float)h);rotation=0;trackAnchor=-1;perspective=null;updateMaskControls();beginPlateRanking();})
+            .setNegativeButton("Elle seç",(d,i)->{requestPreview(false,false);selectPlateManually();})
+            .setOnCancelListener(d->requestPreview(false,false));
+        if(hits.size()>1)dialog.setNeutralButton("Sonraki aday",(d,i)->showPlateHit(in,hits,thumbs,w,h,(index+1)%hits.size()));
+        dialog.show();
+    }
+    void beginPlateRanking(){
+        if(!loaded||busy||crop==null)return;
+        profiles|=AutoTune.PLATE|AutoTune.DETAIL|TemporalFusion.FLAG|TemporalFusion.ADAPTIVE|Restoration.AUTO;
+        profiles&=~(TemporalFusion.WINDOW9|TemporalFusion.WINDOW15);
+        if(!meta.interlaced)profiles&=~AutoTune.DEINTERLACE;
+        trackAnchor=-1;updateProfiles();updateMaskControls();searchSharp(0,true);
     }
     void beginPerspective(){
         if(!loaded||busy)return;cancelFilterRestart();stopPlayback();
-        if(trackAnchor>=0){Toast.makeText(this,"Perspektif için önce hedef takibini kapatın.",Toast.LENGTH_LONG).show();return;}
+        if(trackAnchor>=0){new AlertDialog.Builder(this).setTitle("Sabit perspektif").setMessage("Köşe düzeltmesi bu kare için geçerlidir. Değişen araç açısında sabit perspektif yanıltıcı olabilir. Köşe önermek için hedef takibini kapatın.").setPositiveButton("Takibi kapat",(d,i)->{trackAnchor=-1;updateMaskControls();beginPerspective();}).setNegativeButton("Vazgeç",null).show();return;}
         if(crop==null||rotation!=0){Toast.makeText(this,"Önce plaka alanını seçin; döndürme 0° olmalı.",Toast.LENGTH_LONG).show();return;}
         if(shownFrame!=current||viewer.original==null){Toast.makeText(this,"Kaynak kare hazırlanıyor.",Toast.LENGTH_SHORT).show();return;}
+        Bitmap source=viewer.original;
+        final float[] proposed=(long)source.getWidth()*source.getHeight()<=120_000?PlateSearch.cornerProposal(luma(source),source.getWidth(),source.getHeight()):null;
+        if(proposed!=null&&perspective==null){
+            Bitmap marked=source.copy(Bitmap.Config.ARGB_8888,true);Canvas canvas=new Canvas(marked);Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);pen.setColor(0xff22c55e);pen.setStyle(Paint.Style.STROKE);pen.setStrokeWidth(Math.max(1,source.getWidth()/100f));
+            Path outline=new Path();for(int i=0;i<4;i++){float x=proposed[i*2]*marked.getWidth(),y=proposed[i*2+1]*marked.getHeight();if(i==0)outline.moveTo(x,y);else outline.lineTo(x,y);}outline.close();canvas.drawPath(outline,pen);
+            ImageView image=new ImageView(this);image.setImageBitmap(marked);image.setAdjustViewBounds(true);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setMaxHeight(dp(220));
+            new AlertDialog.Builder(this).setTitle("Kaynak kenarlarından köşe önerisi").setMessage("Yeşil çizgiyi kaynağa göre kontrol edin. Bu sabit dönüşüm, plaka açısı değişen karelerde yeniden doğrulanmalıdır.").setView(image)
+                .setPositiveButton("Köşeleri uygula",(d,i)->{perspective=new Perspective(proposed);updateMaskControls();requestPreview(true,true);})
+                .setNeutralButton("Elle seç",(d,i)->{setViewMode(0);viewer.resetZoom();viewer.beginPerspective();})
+                .setNegativeButton("Vazgeç",null).show();return;
+        }
         AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Perspektif düzeltme")
                 .setMessage("Orijinal kırpılmış alanda sırayla sol üst, sağ üst, sağ alt, sol alt köşeye dokunun. Sabit dönüşüm tüm karelere uygulanır; hareket eden plaka için önce uygun kareyi bulun.")
                 .setPositiveButton("Köşeleri seç",(d,w)->{setViewMode(0);viewer.resetZoom();viewer.beginPerspective();})
@@ -703,13 +734,15 @@ public final class MainActivity extends Activity {
         String[] options=crop==null?new String[]{"Yakın ±15 kare","Yakın ±150 kare","Tüm video"}:new String[]{"Yakın ±15 kare","İleri 150 kare (hedef takibi)","Videonun kalanı (hedef takibi)"};
         new AlertDialog.Builder(this).setTitle("Kaynak kare arama kapsamı").setItems(options,(d,i)->searchSharp(i)).setNegativeButton("Vazgeç",null).show();
     }
-    void searchSharp(int scope){
+    void searchSharp(int scope){searchSharp(scope,false);}
+    void searchSharp(int scope,boolean plateAuto){
         if(!loaded||busy)return;final Input in=snapshot();start("Kaynak çözünürlükte kareler taranıyor…");
         work.execute(()->{try{
             ensureRaw(in,engine);int w=rawBitmap.getWidth(),h=rawBitmap.getHeight(),size=TemporalFusion.size(w,h);
             if((long)size*5>Runtime.getRuntime().maxMemory()*.65)throw new IOException("Kaynak çözünürlük için cihaz belleği yetersiz.");
-            int lo=scope==0?Math.max(0,in.frame-15):in.crop!=null?in.frame:scope==1?Math.max(0,in.frame-150):0;
-            int hi=scope==0?Math.min(in.total-1,in.frame+15):scope==1?Math.min(in.total-1,in.frame+150):in.total-1;
+            int range=plateAuto?45:15;
+            int lo=scope==0?Math.max(0,in.frame-range):in.crop!=null?in.frame:scope==1?Math.max(0,in.frame-150):0;
+            int hi=scope==0?Math.min(in.total-1,in.frame+range):scope==1?Math.min(in.total-1,in.frame+150):in.total-1;
             final int[] used={0};final FrameRanking ranking=new FrameRanking(in.frame);
             if(in.crop==null){
                 engine.scanRaw(in.ec.source,in.md,lo,hi,w,h,(i,bytes)->{
@@ -743,7 +776,12 @@ public final class MainActivity extends Activity {
             int count=used[0];List<FrameRanking.Candidate> candidates=ranking.top();JSONArray records=new JSONArray();
             for(FrameRanking.Candidate c:candidates)records.put(candidateJson(c,w,h,in.crop!=null));
             in.ec.append("SHARP_FRAME_CANDIDATES",new JSONObject().put("method",FrameRanking.METHOD).put("first_requested",lo).put("last_requested",hi).put("starting_frame",in.frame).put("matched_frames",count).put("native_width",w).put("native_height",h).put("candidates",records).put("recognition",false));
-            postUi(()->showFrameCandidates(in,candidates,count,hi-lo+1,w,h));
+            if(plateAuto&&!candidates.isEmpty()){
+                FrameRanking.Candidate best=candidates.get(0);
+                in.ec.append("PLATE_BEST_SOURCE_FRAME",candidateJson(best,w,h,true).put("source_frames_matched",count).put("first_requested",lo).put("last_requested",hi).put("rank_method",FrameRanking.METHOD).put("recognition",false));
+                final boolean canTrack=in.masks.isEmpty()&&in.perspective==null&&best.r-best.l>=8&&best.b-best.t>=8&&(long)w*h*best.frame<=512L*1024*1024&&(long)w*h*best.frame<in.ec.dir.getUsableSpace()/2;
+                postUi(()->{current=best.frame;crop=candidateCrop(best,w,h);perspective=null;rotation=0;trackAnchor=canTrack?current:-1;timeline.setProgress(current);updateFrameText();updateMaskControls();updateProfiles();finish("En iyi kaynak kare seçildi • "+count+"/"+(hi-lo+1));setViewMode(2);requestPreview(true,false);Toast.makeText(this,PlateSearch.limit(best.b-best.t,best.q.score)+(canTrack?"":" Takip için cihaz alanı veya geometri sınırlı."),Toast.LENGTH_LONG).show();});
+            }else postUi(()->showFrameCandidates(in,candidates,count,hi-lo+1,w,h));
         }catch(Exception|OutOfMemoryError e){postUi(()->fail(e instanceof Exception?(Exception)e:new IOException("Kare arama bellek sınırı.")));}});
     }
     static RectF candidateCrop(FrameRanking.Candidate c,int w,int h){
