@@ -15,6 +15,8 @@ import android.view.*;
 import android.widget.*;
 import org.json.*;
 import java.io.*;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -23,14 +25,14 @@ public final class MainActivity extends Activity {
     static final int DARK=0xff0f2541,BLUE=0xff0284c7,INK=0xff24364a,MUTED=0xff64748b,BG=0xfff8fafc,BORDER=0xffdbe3ed,GREEN=0xffdcfce7,RED=0xffdc2626;
     final ExecutorService work=Executors.newSingleThreadExecutor();final Handler ui=new Handler(Looper.getMainLooper());
     final ComputeBackend.Control computeControl=new ComputeBackend.Control(this::deviceThermalStatus);
-    FfEngine engine,previewEngine;EvidenceCase evidence;FfEngine.Meta meta;
+    FfEngine engine,previewEngine;volatile LinkSource.Session linkSession;EvidenceCase evidence;FfEngine.Meta meta;
     int frames,current,rotation,profiles,speedIndex,fpsIndex,computeMode=ComputeBackend.AUTO;boolean playRequested,timingResumePending;boolean loaded,busy,selectMask,maskPresentation,previewRunning,resetPreviewZoom,settingControls;volatile boolean destroyed;
     long revision,progressLast;RectF crop;Perspective perspective;File pendingReceipt;JSONObject pendingSaveDetails;final JSONObject[] preparedDetails=new JSONObject[4];final ArrayList<RectF> masks=new ArrayList<>();
     final LinkedHashMap<Button,Integer> profileButtons=new LinkedHashMap<>();
     final LinkedHashMap<Integer,Button> goalButtons=new LinkedHashMap<>();
     final LinkedHashMap<Integer,LinearLayout> goalPanels=new LinkedHashMap<>();
     final ArrayList<Button> blurButtons=new ArrayList<>(),diagonalButtons=new ArrayList<>(),windowButtons=new ArrayList<>(),pixelButtons=new ArrayList<>(),groupActions=new ArrayList<>(),restoreButtons=new ArrayList<>(),computeButtons=new ArrayList<>();
-    int trackAnchor=-1;final ArrayList<Button> trackButtons=new ArrayList<>();int selectedGoal=AnalysisPreset.NONE;TextView goalStatus;Button manualGoal,resetFilterButton,deviceTestButton;String lastDeviceReport="";
+    int trackAnchor=-1;final ArrayList<Button> trackButtons=new ArrayList<>();int selectedGoal=AnalysisPreset.NONE;TextView goalStatus;Button manualGoal,resetFilterButton;
     final Runnable previewTask=this::runPreview;
     int filterResumeMs=-1;
     final Runnable filterRestart=this::restartFilteredPlayback;
@@ -38,7 +40,7 @@ public final class MainActivity extends Activity {
     void cancelFilterRestart(){filterResumeMs=-1;ui.removeCallbacks(filterRestart);}
     final Runnable timingRestart=()->{boolean pending=timingResumePending;timingResumePending=false;if(pending&&loaded&&!busy&&!destroyed)prepareVideo(false);};
     CompareView viewer;FrameLayout imagePanel;ZoomPlayer playback;LinearLayout rootLayout,fixedLayout,frameLayout;boolean fullscreen,playingDirect,directOriginalFailed;int oldOrientation,oldSystemUi;boolean oldWindowFullscreen;final LinkedHashMap<View,Integer> fullscreenHidden=new LinkedHashMap<>();Button returnFrame;MediaController media;LinearLayout playbackLabels;TextView playbackLeft,playbackRight;boolean videoVisible;int videoMode=1;SeekBar timeline,bright,contrast,gamma,sharp,noise;TextView position,state,percent,zoomLabel,region,progressLabel,effective,fpsLabel,timingLabel,comparisonInfo;
-    ProgressBar progress;Button open,save,play,cancel,slowButton,fpsDown,fpsUp,originalMode,processedMode,compareMode,seekExact,prev,next,back,forward,chooseCrop,chooseMask,clearCrop,clearMasks,maskToggle,rotate,find,pixelView;
+    ProgressBar progress;Button open,link,save,play,cancel,slowButton,fpsDown,fpsUp,originalMode,processedMode,compareMode,seekExact,prev,next,back,forward,chooseCrop,chooseMask,clearCrop,clearMasks,maskToggle,rotate,find,pixelView;
     // The worker owns these source/MP4 caches. The UI only receives immutable bitmap snapshots.
     EvidenceCase rawOwner,preparedOwner;int rawFrame=-1,deintFrame=-1,shownFrame=-1;
     Bitmap rawBitmap;File rawPng,deintPng,pendingSave,temporalRaw;EvidenceCase temporalOwner;String temporalKey="",temporalSummary="";final File[] preparedFiles=new File[4];final String[] preparedKeys={"","","",""};
@@ -160,10 +162,12 @@ public final class MainActivity extends Activity {
             .setMessage("Otomatik: küçük alanda Wiener ve Richardson–Lucy yöntemlerini kaynakla tutarlılık üzerinden karşılaştırır. Büyük alanda Wiener kullanır. Wiener: düzenlileştirilmiş frekans filtresi. Richardson–Lucy: yinelemeli bulanıklık giderme (en çok 300.000 işlenen piksel). Yöntemler plaka karakteri üretmez; sonuç bir tanıma doğrulaması değildir. Gerekirse daha küçük alan seçin veya Netlik değerini azaltın.")
             .setPositiveButton("Tamam",null).show();return true;});
         restoreButtons.add(b);add(p,b,38);space(p,5);
+    }
+    void addCompute(LinearLayout p){
         Button compute=button("İşlemci: Otomatik",false,()->{if(!busy){computeMode=ComputeBackend.cycle(computeMode);updateProfiles();requestPreview(false,true);}});
         compute.setMaxLines(1);compute.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,TypedValue.COMPLEX_UNIT_SP);
         compute.setOnLongClickListener(v->{new AlertDialog.Builder(this).setTitle("İşlemci seçimi")
-            .setMessage("Otomatik: küçük alanlarda CPU; büyük alanlarda dört yönlü ölçümde GPU süresi CPU'dan en az %15 düşükse GPU. CPU: yalnız referans hesaplama. GPU: örneklemeli doğrulama. GPU / Tam kontrol: her geçişte bütün sonuçları CPU ile birebir karşılaştırır; daha yavaş olabilir. Hata halinde ilgili kare CPU ile baştan işlenir. Cihaz testindeki başarılı ölçümler 5 dakika, aynı sürücü ve termal durumda kullanılabilir. Ciddi termal durumda GPU seçilmez; kritik durumda kurtarma durur. Yalnız optik kurtarma geçişlerini etkiler.")
+            .setMessage("Otomatik, doğrulama ve termal durum izin verirse GPU kullanır; küçük alan ve uyumsuzlukta CPU kullanılır. Adli tekrar üretim için yalnız CPU veya GPU / Tam kontrol seçebilirsiniz. Yalnız optik kurtarmayı etkiler.")
             .setPositiveButton("Tamam",null).show();return true;});
         computeButtons.add(compute);add(p,compute,38);space(p,5);
     }
@@ -225,12 +229,9 @@ public final class MainActivity extends Activity {
         title(manual,"Işık, renk ve kaynak");
         addFilterRow(manual,profile("Gece",AutoTune.NIGHT),profile("Kontrast",AutoTune.CONTRAST),profile("Gürültü",AutoTune.DENOISE));
         addFilterRow(manual,profile("Gri ton",AutoTune.GRAY),profile("Normalize",AutoTune.NORMALIZE),profile("Deinterlace",AutoTune.DEINTERLACE));
-        add(filters,manual,-2);
+        addCompute(manual);add(filters,manual,-2);
         effective=text("Filtre yok",11,MUTED,false);add(filters,effective,-2);space(filters,5);
         resetFilterButton=button("Filtreleri sıfırla",false,this::resetFilters);add(filters,resetFilterButton,38);
-        space(filters,5);deviceTestButton=button("Cihaz testi (CPU / GPU)",false,this::runDeviceTest);
-        deviceTestButton.setOnLongClickListener(v->{if(!busy){if(lastDeviceReport.isEmpty())runDeviceTest();else showDeviceReport(lastDeviceReport);}return true;});
-        add(filters,deviceTestButton,38);
         return filters;
     }
     LinearLayout buildTiming(){
@@ -285,8 +286,15 @@ public final class MainActivity extends Activity {
 
         // This panel never belongs to the scroll view: the video frame stays visible.
         LinearLayout fixed=fixedLayout=column();fixed.setPadding(dp(9),dp(8),dp(9),dp(3));
-        LinearLayout actions=row();open=button("Dosya Seç",true,this::pick);play=button("Oynat",false,()->prepareVideo(false));play.setTextColor(0xff166534);play.setBackgroundTintList(null);play.setBackground(bg(GREEN,0xff86efac,8));
-        save=button("Kaydet",true,this::chooseSave);save.setBackground(bg(RED,0,8));save.setOnLongClickListener(v->{exportLastReceipt();return true;});equal(actions,open,play,save);add(fixed,actions,-2);space(fixed,6);
+        LinearLayout actions=row();
+        open=button("Dosya Seç",true,this::pick);open.setTextColor(0xff3b2268);open.setBackground(bg(0xffd3baf4,0xffb59cde,8));
+        link=button("Link",true,this::pickLink);link.setBackground(bg(BLUE,0,8));
+        play=button("Oynat",true,()->prepareVideo(false));play.setBackground(bg(0xff15803d,0,8));
+        save=button("Kaydet",true,this::chooseSave);save.setBackground(bg(RED,0,8));save.setOnLongClickListener(v->{exportLastReceipt();return true;});
+        Button[] mainButtons={open,link,play,save};
+        for(int i=0;i<mainButtons.length;i++){Button b=mainButtons[i];b.setSingleLine(true);b.setHorizontallyScrolling(false);b.setMaxLines(1);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(3),0,dp(3),0);b.setAutoSizeTextTypeUniformWithConfiguration(9,14,1,TypedValue.COMPLEX_UNIT_SP);b.setBackgroundTintList(null);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(42),i==0?1.32f:1f);if(i>0)lp.leftMargin=dp(4);actions.addView(b,lp);}
+        add(fixed,actions,-2);space(fixed,6);
         LinearLayout frame=frameLayout=card();LinearLayout top=row();top.addView(text("Kare inceleme",15,DARK,true),new LinearLayout.LayoutParams(0,-2,1));zoomLabel=text("100%",12,BLUE,true);top.addView(zoomLabel);add(frame,top,-2);space(frame,4);
         viewer=new CompareView(this);viewer.listener=new CompareView.Listener(){
             public void zoomChanged(float z){zoomLabel.setText(Math.round(z*100)+"%");}
@@ -320,7 +328,7 @@ public final class MainActivity extends Activity {
         position=text("Kare: —",12,DARK,true);position.setMaxLines(1);position.setEllipsize(android.text.TextUtils.TruncateAt.END);add(frame,position,22);
         comparisonInfo=text("",11,MUTED,false);comparisonInfo.setMaxLines(2);comparisonInfo.setMinLines(2);comparisonInfo.setVisibility(View.GONE);add(frame,comparisonInfo,-2);
         LinearLayout status=row();progressLabel=text("Dosya seçin",11,MUTED,true);progressLabel.setSingleLine(true);progressLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);status.addView(progressLabel,new LinearLayout.LayoutParams(0,-2,1));
-        percent=text("",11,BLUE,true);status.addView(percent);cancel=button("İptal",false,()->{if(busy){engine.cancel();playRequested=false;refreshPlayAppearance();progressLabel.setText("İptal ediliyor…");}});
+        percent=text("",11,BLUE,true);status.addView(percent);cancel=button("İptal",false,()->{if(busy){engine.cancel();LinkSource.Session session=linkSession;if(session!=null)session.cancel();playRequested=false;refreshPlayAppearance();progressLabel.setText("İptal ediliyor…");}});
         LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(dp(57),dp(27));cp.leftMargin=dp(4);status.addView(cancel,cp);add(frame,status,28);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgress(0);add(frame,progress,4);add(fixed,frame,-2);add(root,fixed,-2);
 
@@ -363,10 +371,10 @@ public final class MainActivity extends Activity {
     Input snapshot(){return new Input(evidence,meta,current,frames,profiles|(trackAnchor>=0?TargetTrack.FLAG:0),rotation,value(bright),value(contrast),value(gamma),value(sharp),value(noise),crop,masks,selectedSpeed(),selectedFps(),maskPresentation,perspective,computeMode);}
     void controls(){
         boolean ok=loaded&&!busy;for(Button b:new Button[]{play,save,seekExact,prev,next,back,forward,chooseCrop,chooseMask,clearCrop,clearMasks,rotate,find,originalMode,processedMode,compareMode,pixelView}){b.setEnabled(ok);b.setAlpha(ok?1:.45f);}
-        open.setEnabled(!busy);open.setAlpha(busy?.45f:1);cancel.setEnabled(busy);cancel.setVisibility(busy?View.VISIBLE:View.INVISIBLE);timeline.setEnabled(ok);
+        for(Button b:new Button[]{open,link}){b.setEnabled(!busy);b.setAlpha(busy?.45f:1);}cancel.setEnabled(busy);cancel.setVisibility(busy?View.VISIBLE:View.INVISIBLE);timeline.setEnabled(ok);
         for(SeekBar s:new SeekBar[]{bright,contrast,gamma,sharp,noise})s.setEnabled(!busy);
         for(Button b:profileButtons.keySet()){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
-        for(Button b:new Button[]{slowButton,fpsDown,fpsUp,manualGoal,resetFilterButton,deviceTestButton}){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
+        for(Button b:new Button[]{slowButton,fpsDown,fpsUp,manualGoal,resetFilterButton}){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
         for(Button b:goalButtons.values()){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
         for(Button b:windowButtons){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
         for(Button b:diagonalButtons){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
@@ -380,23 +388,6 @@ public final class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT<29)return ComputeBackend.THERMAL_UNKNOWN;
         android.os.PowerManager pm=(android.os.PowerManager)getSystemService(Context.POWER_SERVICE);
         return pm==null?ComputeBackend.THERMAL_UNKNOWN:pm.getCurrentThermalStatus();
-    }
-    void showDeviceReport(String report){
-        new AlertDialog.Builder(this).setTitle("Cihaz testi sonucu").setMessage(report)
-            .setNeutralButton("Sonucu kopyala",(d,q)->{
-                android.content.ClipboardManager cb=(android.content.ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
-                if(cb!=null){cb.setPrimaryClip(ClipData.newPlainText("Net Görüntü cihaz testi",report));Toast.makeText(this,"Test sonucu kopyalandı.",Toast.LENGTH_SHORT).show();}
-            }).setPositiveButton("Tamam",null).show();
-    }
-    void runDeviceTest(){
-        if(busy)return;start("Cihaz testi hazırlanıyor…");
-        work.execute(()->{try{
-            ComputeBackend.Diagnostic result=ComputeBackend.diagnose(AndroidGpu::open,engine::check,this::report,computeControl);
-            // New timing should be visible in the next real preview / export. Drop cache keys, not the source.
-            temporalOwner=null;preparedOwner=null;
-            String summary="Net Görüntü "+EvidenceCase.VERSION+"\n"+Build.MANUFACTURER+" "+Build.MODEL+" • Android "+Build.VERSION.RELEASE+" (API "+Build.VERSION.SDK_INT+")\n\n"+result.summary();
-            postUi(()->{lastDeviceReport=summary;finish(result.available?"GPU testi başarılı":"CPU kullanılabilir • GPU seçilmedi");showDeviceReport(summary);if(loaded)requestPreview(false,false);});
-        }catch(Exception|OutOfMemoryError e){postUi(()->{if(engine.cancelled)finish("Cihaz testi iptal edildi");else fail(e instanceof Exception?(Exception)e:new IOException("Cihaz testi bellek sınırı"));if(loaded)requestPreview(false,false);});}});
     }
     void start(String name){
         cancelTimingRestart();cancelFilterRestart();viewer.cancelPerspective();stopPlayback();playRequested=false;revision++;ui.removeCallbacks(previewTask);previewEngine.cancel();engine.begin();busy=true;progressLast=0;progress.setIndeterminate(true);percent.setText("…");progressLabel.setText(name);controls();
@@ -413,17 +404,79 @@ public final class MainActivity extends Activity {
         if(code!=RESULT_OK||data==null||data.getData()==null){if(req==SAVE){pendingSave=null;pendingSaveDetails=null;}if(req==SAVE_RECEIPT)pendingReceipt=null;return;}
         if(req==OPEN)load(data.getData());else if(req==SAVE&&pendingSave!=null){File file=pendingSave;JSONObject details=pendingSaveDetails;pendingSave=null;pendingSaveDetails=null;savePrepared(data.getData(),file,details);}else if(req==SAVE_RECEIPT&&pendingReceipt!=null){File file=pendingReceipt;pendingReceipt=null;saveReceiptTo(data.getData(),file);}
     }
+    void pickLink(){
+        if(busy)return;
+        LinearLayout body=column();body.setPadding(dp(22),dp(6),dp(22),dp(2));
+        EditText input=new EditText(this);input.setHint("https://…");input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);input.setSingleLine(true);input.setSelectAllOnFocus(true);
+        add(body,input,-2);add(body,text("HTTPS video dosyası veya açık video sayfası. Yalnız seçilen video indirilir ve yerel olarak işlenir.",12,MUTED,false),-2);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Video bağlantısı").setView(body)
+            .setPositiveButton("Tamam",null).setNeutralButton("Yapıştır",null).setNegativeButton("Vazgeç",null).create();
+        dialog.setOnShowListener(x->{
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{ClipboardManager cb=(ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);if(cb!=null&&cb.hasPrimaryClip()&&cb.getPrimaryClip()!=null&&cb.getPrimaryClip().getItemCount()>0){CharSequence content=cb.getPrimaryClip().getItemAt(0).coerceToText(this);if(content!=null){input.setText(content);input.setSelection(input.length());}}});
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{try{URL url=LinkSource.address(input.getText().toString());dialog.dismiss();importLink(url,url,false);}catch(IOException e){input.setError(e.getMessage());}});
+        });dialog.show();
+    }
+    void importLink(URL entered,URL chosen,boolean selected){
+        if(busy)return;start(selected?"Video indiriliyor…":"Bağlantı inceleniyor…");
+        work.execute(()->{
+            EvidenceCase next=null;LinkSource.Session session=new LinkSource.Session(engine::check);linkSession=session;
+            try(LinkSource.Response response=session.open(chosen)){
+                if(response.page){
+                    if(selected)throw new IOException("Seçilen adres bir video dosyası değil. Doğrudan video bağlantısını deneyin.");
+                    report(-1,"Sayfadaki video bağlantıları aranıyor");
+                    List<URL> urls=LinkSource.candidates(response.url,response.pageText());engine.check();
+                    if(urls.isEmpty())throw new IOException("Sayfada indirilebilir video bağlantısı bulunamadı. Oturum, JavaScript, DRM veya akış listesi gerektiren yayınlar desteklenmez.");
+                    postUi(()->{if(urls.size()==1){finish("Video bağlantısı bulundu");importLink(entered,urls.get(0),true);}else showLinkCandidates(entered,urls);});return;
+                }
+                long available=getCacheDir().getUsableSpace()-128L*1024*1024;
+                long limit=Math.min(LinkSource.MAX_VIDEO,available);
+                if(limit<=0||response.size>limit)throw new IOException("Video için yeterli yerel depolama yok veya 2 GiB sınırı aşıldı.");
+                next=new EvidenceCase(this,LinkSource.name(response.url,response.type),"Belirtilmedi",true);
+                next.append("HTTPS_ACQUISITION",new JSONObject().put("entered_origin",LinkSource.origin(entered)).put("entered_url_sha256",EvidenceCase.sha("SHA-256",entered.toExternalForm().getBytes(StandardCharsets.UTF_8)))
+                        .put("media_origin",LinkSource.origin(response.url)).put("media_url_sha256",EvidenceCase.sha("SHA-256",response.url.toExternalForm().getBytes(StandardCharsets.UTF_8)))
+                        .put("content_type",response.type).put("declared_bytes",response.size).put("remote_origin_authenticity_verified",false).put("query_not_stored",true));
+                long downloadStart=SystemClock.elapsedRealtime();
+                next.copyImport(response.stream,response.size,limit,engine,(f,l)->report(f<0?-1:f*.30,l),"Video indiriliyor ve hash hesaplanıyor");
+                long elapsed=Math.max(1,SystemClock.elapsedRealtime()-downloadStart);
+                next.append("HTTPS_TRANSFER_COMPLETED",new JSONObject().put("bytes",next.sourceBytes).put("copy_and_hash_elapsed_ms",elapsed).put("mib_per_second",next.sourceBytes*1000.0/(1024*1024*elapsed)));
+                // Drop the network connection before native indexing or any filter.
+                response.close();session.close();completeImport(next,true);next=null;
+            }catch(Exception|OutOfMemoryError e){discardImport(next);postUi(()->{if(engine.cancelled){finish("Bağlantı işlemi iptal edildi");if(loaded)requestPreview(false,false);}else{fail(e instanceof Exception?(Exception)e:new IOException("Cihaz bellek sınırı aşıldı."));if(loaded)requestPreview(false,false);}});}
+            finally{session.close();if(linkSession==session)linkSession=null;}
+        });
+    }
+    void showLinkCandidates(URL entered,List<URL> urls){
+        finish(urls.size()+" video bağlantısı bulundu");
+        String[] labels=new String[urls.size()];
+        for(int i=0;i<labels.length;i++){URL u=urls.get(i);String path=u.getPath();if(path.length()>72)path="…"+path.substring(path.length()-71);labels[i]=(i+1)+". "+LinkSource.name(u,"")+"\n"+LinkSource.origin(u)+path;}
+        new AlertDialog.Builder(this).setTitle("Düzenlenecek videoyu seçin").setItems(labels,(d,i)->importLink(entered,urls.get(i),true))
+            .setNegativeButton("Vazgeç",(d,i)->{if(loaded)requestPreview(false,false);}).setOnCancelListener(d->{if(loaded)requestPreview(false,false);}).show();
+    }
     void load(Uri uri){
-        stopPlayback();directOriginalFailed=false;loaded=false;frames=0;current=0;shownFrame=-1;trackAnchor=-1;crop=null;perspective=null;rotation=0;selectMask=false;viewer.cancelPerspective();viewer.selecting=false;masks.clear();maskPresentation=false;updateMaskControls();position.setText("Kare: —");comparisonInfo.setVisibility(View.GONE);state.setText("");effective.setText("Filtre yok");viewer.setImages(null,null,true);start("Dosya içeri alınıyor…");
-        work.execute(()->{try{
-            if(evidence!=null){removeTree(evidence.dir);evidence=null;meta=null;}
-            rawOwner=null;rawBitmap=null;rawFrame=-1;deintFrame=-1;preparedOwner=null;temporalOwner=null;temporalKey="";temporalRaw=null;Arrays.fill(preparedFiles,null);Arrays.fill(preparedKeys,"");
+        if(busy)return;start("Dosya içeri alınıyor…");
+        work.execute(()->{EvidenceCase next=null;try{
             String name="video";long bytes=-1;try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){if(c!=null&&c.moveToFirst()){name=c.getString(0);if(!c.isNull(1))bytes=c.getLong(1);}}catch(Exception ignored){}if(name==null)name="video";
-            EvidenceCase ec=new EvidenceCase(this,name,"Belirtilmedi",true);evidence=ec;
-            ec.copyImport(uri,bytes,engine,(f,l)->report(f<0?-1:f*.30,l));report(.31,"Video bilgisi okunuyor");engine.version(ec.engineVersion,ec.diagnostic);FfEngine.Meta md=engine.probe(ec.source,ec.name,ec.metadata,ec.diagnostic);meta=md;
-            int n=engine.index(ec.source,md,ec.indexBin,ec.indexTsv,ec.diagnostic,(f,l)->report(f<0?-1:.35+.60*f,l));ec.append("FRAME_INDEX_CREATED",new JSONObject().put("decoded_frames",n));
-            postUi(()->{frames=n;current=0;loaded=true;timeline.setMax(n-1);timeline.setProgress(0);updateFrameText();finish("Dosya hazır");updateTimingControls();if((profiles&~AutoTune.SLOW)==0&&value(bright)==0&&value(contrast)==0&&value(gamma)==0&&value(sharp)==0&&value(noise)==0){setViewMode(0);requestPreview(true,false);}else requestPreview(true,true);});
-        }catch(Exception|OutOfMemoryError e){postUi(()->{loaded=false;fail(e instanceof Exception?(Exception)e:new IOException("Cihaz bellek sınırı aşıldı."));});}});
+            next=new EvidenceCase(this,name,"Belirtilmedi",true);
+            next.copyImport(uri,bytes,engine,(f,l)->report(f<0?-1:f*.30,l));completeImport(next,false);next=null;
+        }catch(Exception|OutOfMemoryError e){discardImport(next);postUi(()->{if(engine.cancelled)finish("Dosya aktarımı iptal edildi");else fail(e instanceof Exception?(Exception)e:new IOException("Cihaz bellek sınırı aşıldı."));if(loaded)requestPreview(false,false);});}});
+    }
+    void discardImport(EvidenceCase next){if(next!=null&&next!=evidence)try{removeTree(next.dir);}catch(IOException ignored){}}
+    void completeImport(EvidenceCase next,boolean fromLink)throws Exception{
+        long begin=SystemClock.elapsedRealtime();report(.31,"Video bilgisi okunuyor");engine.version(next.engineVersion,next.diagnostic);
+        FfEngine.Meta md=engine.probe(next.source,next.name,next.metadata,next.diagnostic);
+        int n=engine.index(next.source,md,next.indexBin,next.indexTsv,next.diagnostic,(f,l)->report(f<0?-1:.35+.60*f,l));
+        long prepareMs=SystemClock.elapsedRealtime()-begin;next.append("FRAME_INDEX_CREATED",new JSONObject().put("decoded_frames",n).put("probe_and_index_elapsed_ms",prepareMs));engine.check();
+        EvidenceCase previous=evidence;
+        // Publish only after copy, hash, probe and index all succeed.
+        evidence=next;meta=md;rawOwner=null;rawBitmap=null;rawFrame=-1;deintFrame=-1;preparedOwner=null;temporalOwner=null;temporalKey="";temporalRaw=null;Arrays.fill(preparedFiles,null);Arrays.fill(preparedKeys,"");Arrays.fill(preparedDetails,null);
+        if(previous!=null)try{removeTree(previous.dir);}catch(IOException ignored){}
+        postUi(()->{
+            directOriginalFailed=false;loaded=true;frames=n;current=0;shownFrame=-1;trackAnchor=-1;crop=null;perspective=null;rotation=0;selectMask=false;viewer.cancelPerspective();viewer.selecting=false;masks.clear();maskPresentation=false;updateMaskControls();comparisonInfo.setVisibility(View.GONE);state.setText("");viewer.setImages(null,null,true);
+            timeline.setMax(n-1);timeline.setProgress(0);updateFrameText();finish("Video hazır");updateTimingControls();
+            if((profiles&~AutoTune.SLOW)==0&&value(bright)==0&&value(contrast)==0&&value(gamma)==0&&value(sharp)==0&&value(noise)==0){
+                setViewMode(0);if(fromLink)prepareVideo(false);else requestPreview(true,false);
+            }else requestPreview(true,true);
+        });
     }
     static String fmt(double n){return Double.isFinite(n)?String.format(Locale.US,"%.3f",n):"—";}
     void updateFrameText(){if(!loaded)return;if(trackAnchor>=0&&trackAnchor!=current){trackAnchor=-1;updateMaskControls();Toast.makeText(this,"Kare değişti: Takip için bu karede yeni hedef seçin.",Toast.LENGTH_SHORT).show();}try{FfEngine.At at=FfEngine.frameAt(evidence.indexBin,current);position.setText("Kare "+(current+1)+"/"+frames+"  •  "+fmt(at.pts)+" sn"+(at.key?"  •  Keyframe":""));}catch(Exception e){position.setText("Kare "+(current+1)+"/"+frames);}}
@@ -683,8 +736,8 @@ public final class MainActivity extends Activity {
     void updatePlayColor(boolean active){playRequested=active;refreshPlayAppearance();}
     void refreshPlayAppearance(){
         if(play==null)return;
-        play.setSelected(playRequested);play.setBackgroundTintList(null);play.setTextColor(playRequested?Color.WHITE:0xff166534);
-        play.setBackground(bg(playRequested?0xff16a34a:GREEN,playRequested?0xff15803d:0xff86efac,8));
+        play.setSelected(playRequested);play.setBackgroundTintList(null);play.setTextColor(playRequested?Color.WHITE:0xff14532d);
+        play.setBackground(bg(playRequested?0xff15803d:0xff86efac,playRequested?0xff14532d:0xff4ade80,8));
         play.setAlpha(playRequested||loaded&&!busy?1f:.45f);play.setEnabled(loaded&&!busy);
     }
     void changeZoom(float factor){Viewport v=videoVisible?playback.viewport():viewer.viewport();v=factor==0?Viewport.FIT:v.withZoom(v.zoom*factor);viewer.applyViewport(v);if(videoVisible)playback.setViewport(v,false);}
@@ -820,5 +873,5 @@ public final class MainActivity extends Activity {
     }
     static void removeTree(File f)throws IOException{if(f.isDirectory()){File[] children=f.listFiles();if(children!=null)for(File child:children)removeTree(child);}if(f.exists()&&!f.delete())throw new IOException("Geçici dosya silinemedi: "+f.getName());}
     void postUi(Runnable task){ui.post(()->{if(!destroyed)task.run();});}
-    @Override public void onDestroy(){stopPlayback();if(playback!=null)playback.dispose();destroyed=true;ui.removeCallbacksAndMessages(null);engine.cancel();previewEngine.cancel();work.execute(()->{try{if(evidence!=null)removeTree(evidence.dir);}catch(IOException ignored){}});work.shutdown();super.onDestroy();}
+    @Override public void onDestroy(){stopPlayback();if(playback!=null)playback.dispose();destroyed=true;ui.removeCallbacksAndMessages(null);engine.cancel();LinkSource.Session session=linkSession;if(session!=null)session.cancel();previewEngine.cancel();work.execute(()->{try{if(evidence!=null)removeTree(evidence.dir);}catch(IOException ignored){}});work.shutdown();super.onDestroy();}
 }

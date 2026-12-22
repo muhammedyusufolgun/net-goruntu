@@ -1,6 +1,13 @@
-# Net Görüntü – Video Çözümleyici 3.9.0
+# Net Görüntü – Video Çözümleyici 4.0.0
 
-Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır; internet izni yoktur.
+Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır. İnternet izni yalnız kullanıcı tarafından başlatılan Link ediniminde kullanılır.
+
+## 4.0.0 bağlantıdan yerel video edinme
+- Üst sıra tek satır: Dosya Seç (lila), Link (mavi), Oynat (yeşil), Kaydet (kırmızı); küçük ekran için yazı otomatik sığdırılır. Aktif oynatma belirgin koyu yeşil. Ayrı CPU/GPU cihaz testi kaldırıldı; otomatik işlemci doğrulaması/termal koruma korunur, işlemci tercihi yalnız manuel filtre grubunda bulunur.
+- **Link → Yapıştır/Tamam**: herkese açık bir HTTPS video dosyası veya statik HTML sayfası. Sayfadaki video/source, açık medya meta etiketleri ve video uzantılı indirilebilir bağlantılar taranır; tek aday otomatik, birden fazla aday seçim listesiyle açılır. Kimlik doğrulama, JS ile oluşturulan oynatıcılar, iframe, DRM, HLS/DASH ve canlı yayın desteklenmez. Yalnız açık, yetkili olduğunuz video bağlantılarını kullanın. Mobil veride indirme kotası tüketilebilir.
+- Standart TLS sertifika doğrulaması, HTTPS yönlendirme sınırı, özel ağ adresi kontrolü, 2 MiB HTML / 2 GiB video sınırı, yerel boş alan ve iptal kontrolü. Yüzde yalnız sunucu boyutu bildirdiğinde hesaplanır. Link aktarımından sonra video yerelde salt okunur çalışma kopyasıdır; SHA-256/SHA-512, bağlantının origin ve tam adres hashleri (sorgu parametreleri düz metin saklanmaz), indirme ve indeksleme süreleri denetim günlüğünde. Hash, sunucudaki kayıtların gerçekliğini değil alınan baytların bütünlüğünü doğrular.
+- Önceki video, yeni kaynak başarıyla kopyalanıp hash hesaplanarak çözümlenip indekslenene kadar korunur. Filtreler, karşılaştırma ve MP4 dışa aktarımı aynı yerel motorla çalışır. Filtre bulunmadığında linkten alınan video otomatik oynatılır; filtreler etkinse önce işlenmiş kare gösterilir ve Oynat ile işlenmiş video hazırlanır.
+- Entegrasyon testi: kontrollü yerel HTTPS sayfasından iki video adayı çıkarılır, seçilen 30 karelik MP4 kaynağı bayt bayt doğrulanır, filtrelenir ve H.264 MP4'e çevrilir; güvenilmeyen adres, HTTP yönlendirme, akış listesi, boyut sınırı, iptal ve özel ağ kontrolleri test edilir. Test sunucusu sertifikası yalnız test sürecinde güvenilir kabul edilir; üretimde sistem TLS güveni kullanılır. Fiziksel cihazda ve rastgele üçüncü taraf sitelerde davranış ayrıca doğrulanmalıdır.
 
 ## 3.9.0 kaynak kare adayları
 - Netlik, Plaka ve Çözümleme gruplarındaki **Net kareler** eylemi, mevcut yakın/uzun/tüm video arama seçeneklerini korur; en fazla beş farklı aday sunar. Alan seçilmişse mevcut kaynak hedef takibi kullanılır, eşleşme kaybından sonraki izlenemeyen kareler değerlendirilmez.

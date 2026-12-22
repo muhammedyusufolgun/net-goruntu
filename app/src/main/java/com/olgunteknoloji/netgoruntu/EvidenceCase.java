@@ -18,7 +18,7 @@ import java.util.zip.*;
 
 /** Private case workspace, byte-for-byte import, hash chained and device-signed audit entries. */
 final class EvidenceCase {
-    static final String VERSION="3.9.0";
+    static final String VERSION="4.0.0";
     final Context context; final File dir,source,diagnostic,metadata,indexBin,indexTsv,audit,engineVersion,publicKey;
     final String id,name; String operator; String sha256="",sha512="",head="GENESIS"; long sourceBytes=0; int seq=0;
     final PrivateKey signing; final String certificatePem;
@@ -46,11 +46,16 @@ final class EvidenceCase {
         try(FileOutputStream out=new FileOutputStream(audit,true)){out.write((e.toString()+"\n").getBytes(StandardCharsets.UTF_8));out.getFD().sync();}seq++;head=hash;
     }
     void copyImport(Uri uri,long size,FfEngine engine,FfEngine.Progress progress)throws Exception {
+        try(InputStream in=context.getContentResolver().openInputStream(uri)){copyImport(in,size==0?-1:size,Long.MAX_VALUE,engine,progress,"Salt okunur çalışma kopyası oluşturuluyor");}
+    }
+    void copyImport(InputStream in,long size,long limit,FfEngine engine,FfEngine.Progress progress,String label)throws Exception {
+        if(in==null)throw new IOException("Kaynak açılamadı.");
         MessageDigest a=MessageDigest.getInstance("SHA-256"),b=MessageDigest.getInstance("SHA-512");
-        if(size>0 && source.getParentFile().getUsableSpace()<size+32L*1024*1024)throw new IOException("Özel çalışma kopyası için yeterli depolama yok.");
-        try(InputStream in=context.getContentResolver().openInputStream(uri);FileOutputStream out=new FileOutputStream(source)){if(in==null)throw new IOException("Kaynak açılamadı.");byte[] buf=new byte[1024*1024];int n;long tick=0;while((n=in.read(buf))!=-1){engine.check();out.write(buf,0,n);a.update(buf,0,n);b.update(buf,0,n);sourceBytes+=n;if(sourceBytes-tick>=1024*1024){tick=sourceBytes;progress.update(size>0?Math.min(.999,sourceBytes/(double)size):-1,"Salt okunur çalışma kopyası oluşturuluyor");}}out.getFD().sync();}
+        if(size>limit)throw new IOException("İndirme boyutu veya depolama sınırı aşıldı.");
+        if(size>0 && source.getParentFile().getUsableSpace()-32L*1024*1024<size)throw new IOException("Özel çalışma kopyası için yeterli depolama yok.");
+        try(FileOutputStream out=new FileOutputStream(source)){byte[] buf=new byte[1024*1024];int n;long tick=0;while((n=in.read(buf))!=-1){engine.check();if(n>limit-sourceBytes)throw new IOException("İndirme boyutu veya depolama sınırı aşıldı.");out.write(buf,0,n);a.update(buf,0,n);b.update(buf,0,n);sourceBytes+=n;if(sourceBytes-tick>=1024*1024){tick=sourceBytes;progress.update(size>0?Math.min(.999,sourceBytes/(double)size):-1,label+" • "+(sourceBytes/(1024*1024))+" MiB");}}out.getFD().sync();}
         if(sourceBytes==0)throw new IOException("Dosya boş.");
-        if(size>0&&size!=sourceBytes)throw new IOException("Kaynak boyutu aktarım sırasında değişti.");
+        if(size>=0&&size!=sourceBytes)throw new IOException("Kaynak boyutu aktarım sırasında değişti.");
         sha256=hex(a.digest());sha512=hex(b.digest());boolean readonly=source.setReadOnly();if(!readonly)throw new IOException("Çalışma kopyası salt okunur yapılamadı.");
         append("SOURCE_IMPORTED",new JSONObject().put("bytes",sourceBytes).put("sha256",sha256).put("sha512",sha512).put("read_only_copy",readonly).put("original_never_written",true).put("reference_name",name));
     }
