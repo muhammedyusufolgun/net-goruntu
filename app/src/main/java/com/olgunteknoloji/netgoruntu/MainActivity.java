@@ -276,7 +276,7 @@ public final class MainActivity extends Activity {
         if(wasPlaying)prepareVideo(false,mode,resume);
     }
     int viewHeight(){int h=getResources().getConfiguration().screenHeightDp;return dp(Math.max(86,Math.min(250,Math.round(h*(h<470?.29f:.34f)))));}
-    @Override public void onCreate(Bundle saved){super.onCreate(saved);engine=new FfEngine(this,AndroidGpu::open,computeControl);previewEngine=new FfEngine(this,AndroidGpu::open,computeControl);build();controls();offerSession();}
+    @Override public void onCreate(Bundle saved){super.onCreate(saved);engine=new FfEngine(this,AndroidGpu::open,computeControl);previewEngine=new FfEngine(this,AndroidGpu::open,computeControl);build();controls();initializeSessionStorage();}
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);imagePanel.getLayoutParams().height=fullscreen?-1:viewHeight();imagePanel.requestLayout();}
     void build(){
         LinearLayout root=rootLayout=column();root.setBackgroundColor(BG);setContentView(root);
@@ -287,7 +287,7 @@ public final class MainActivity extends Activity {
         // This panel never belongs to the scroll view: the video frame stays visible.
         LinearLayout fixed=fixedLayout=column();fixed.setPadding(dp(9),dp(8),dp(9),dp(3));
         LinearLayout actions=row();
-        open=button("Dosya Seç",true,this::pick);open.setOnLongClickListener(v->{sessionMenu();return true;});open.setTextColor(0xff3b2268);open.setBackground(bg(0xffd3baf4,0xffb59cde,8));
+        open=button("Dosya Seç",true,this::pick);open.setOnLongClickListener(v->{sessionMenu();return true;});open.setContentDescription("Dosya Seç. Saklanan inceleme için uzun basın.");open.setTextColor(0xff3b2268);open.setBackground(bg(0xffd3baf4,0xffb59cde,8));
         play=button("Oynat",true,()->prepareVideo(false));play.setBackground(bg(0xff15803d,0,8));
         save=button("Kaydet",true,this::chooseSave);save.setBackground(bg(RED,0,8));save.setOnLongClickListener(v->{exportLastReceipt();return true;});
         Button[] mainButtons={open,play,save};
@@ -436,7 +436,6 @@ public final class MainActivity extends Activity {
             else if((profiles&~AutoTune.SLOW)==0&&value(bright)==0&&value(contrast)==0&&value(gamma)==0&&value(sharp)==0&&value(noise)==0)setViewMode(0);
             else setViewMode(1);
             requestPreview(true,false);
-            if(!recovered)Toast.makeText(this,"İnceleme cihazda saklanır. Kapatmak için Dosya Seç’e uzun basın.",Toast.LENGTH_LONG).show();
         });
     }
     static int clamp(int v,int lo,int hi){return Math.min(hi,Math.max(lo,v));}
@@ -469,12 +468,16 @@ public final class MainActivity extends Activity {
             work.execute(()->{try{if(evidence==e&&e.dir.isDirectory())e.saveSettings(data);}catch(Exception ex){postUi(()->Toast.makeText(this,"Son oturum ayarları saklanamadı.",Toast.LENGTH_SHORT).show());}});
         }catch(Exception ignored){}
     }
-    void offerSession(){
+    // Startup remains ready for a new file. Saved sessions are accessible only on explicit long press.
+    void initializeSessionStorage(){
         String id=getPreferences(MODE_PRIVATE).getString("resume_case","");
-        work.execute(()->cleanupOrphans(id));if(id.isEmpty())return;
-        new AlertDialog.Builder(this).setTitle("Önceki inceleme")
-            .setMessage("Cihazda saklanan son incelemeyi, kaynak ve imzalı kayıt doğrulamasından sonra sürdürebilirsiniz. Yeni bir dosya açılırsa eski çalışma kopyası kaldırılır.")
-            .setPositiveButton("Sürdür",(d,w)->resumeSaved(id)).setNeutralButton("Şimdi değil",null).setNegativeButton("Sil",(d,w)->confirmDeleteSession(id)).show();
+        work.execute(()->cleanupOrphans(id));
+    }
+    void showSavedSessionMenu(String id){
+        new AlertDialog.Builder(this).setTitle("Yerel inceleme")
+            .setItems(new String[]{"Saklanan incelemeyi aç","Yerel kopyayı sil"},(d,w)->{
+                if(w==0)resumeSaved(id);else confirmDeleteSession(id);
+            }).setNegativeButton("Kapat",null).show();
     }
     void cleanupOrphans(String active){
         File root=new File(getFilesDir(),"cases");File[] list=root.listFiles();if(list==null)return;
@@ -489,7 +492,7 @@ public final class MainActivity extends Activity {
     void sessionMenu(){
         if(busy)return;String id=getPreferences(MODE_PRIVATE).getString("resume_case","");
         if(id.isEmpty()){Toast.makeText(this,"Saklanan inceleme yok.",Toast.LENGTH_SHORT).show();return;}
-        if(!loaded){offerSession();return;}confirmDeleteSession(id);
+        if(!loaded){showSavedSessionMenu(id);return;}confirmDeleteSession(id);
     }
     void confirmDeleteSession(String id){
         if(busy)return;new AlertDialog.Builder(this).setTitle("İncelemeyi kapat ve sil").setMessage("Yalnızca uygulamanın yerel çalışma kopyası, ayarları ve geçici çıktıları silinir. Orijinal dosya ve önceden dışa aktarılan doğrulama kayıtları etkilenmez.").setPositiveButton("Sil",(d,w)->deleteSession(id)).setNegativeButton("Vazgeç",null).show();

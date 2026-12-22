@@ -1,4 +1,4 @@
-# Net Görüntü – Video Çözümleyici 4.3.0
+# Net Görüntü – Video Çözümleyici 5.0.1
 
 Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır.
 
@@ -181,3 +181,9 @@ Görüntüde fiziksel olarak mevcut ayrıntılar belirginleştirilebilir; görü
 - GitHub otomatik derlemesi üretim sertifikası sabitlenmediyse test/aday olarak değerlendirilir. Yayın için aynı kalıcı keystore ve mevcut üç GitHub Secrets alanına ek olarak SIGNING_CERT_SHA256 (güvenilen APK imza sertifikasının 64 karakterli SHA-256 özeti) tanımlanmalıdır. Manuel release=true eksik kimlik bilgilerini reddeder; sertifika uyuşmazsa APK dağıtılmaz. BUILD-INFO.txt paketin imzalama durumunu, sertifika ve APK özeti ile kaynak commit'ini belirtir. Anahtar/parola GitHub Secrets dışında paylaşılmamalıdır.
 - Fiziksel kabul kapısı: gerçek kaynaklarla en az bir ARM64 telefon üzerinde uzun CCTV kaydı, DAV ve farklı konteynerler, az ışık/hareket bulanıklığı, alan seçimi + çok kare + karşılaştırmalı oynatma, yüksek çözünürlükte kurtarma, uygulama süreç ölümü ve güvenli oturum devamı, iptal, düşük depolama, MP4 ses senkronu ve yerel/Drive SAF okuma-yazma, bağımsız doğrulama ve aynı kalıcı sertifikalı sürüm yükseltmesi. Sentetik host testleri bunların yerine geçmez. Netlik artışı gerçek detayın geri kazanıldığı anlamına gelmez; plaka okunabilirliği güvenilir gerçek kaynakta gözle ve referansla ölçülmelidir.
 - Üretim için bu fiziksel kabul kapısı ve kalıcı imza tamamlanmalıdır. APK derlemesinin başarısı tek başına adli uygunluk veya mahkemede kabul garantisi vermez.
+
+## 5.0.1 — Sade açılış ve Netlik ikonu
+
+- Açılışta önceki inceleme sorusu artık gösterilmez ve eski video otomatik olarak açılmaz. Dosya Seç ile doğrudan yeni video açılabilir.
+- Son inceleme ve imzalı kayıtlar korunur. Boş ekranda Dosya Seç'e uzun basarak kullanıcı isterse saklanan incelemeyi doğrulatıp açabilir veya yerel kopyayı onayla silebilir. Yeni başarılı içe aktarma önceki çalışma kopyasını değiştirir; özgün dosya ve dışa aktarılmış doğrulama kayıtları korunur.
+- Mevcut koyu mavi simgenin altına okunaklı beyaz Netlik yazısı eklendi. Simge, büyüteç ve oynatma üçgenini korur. Mobil başlık ve diğer kontroller değiştirilmedi.

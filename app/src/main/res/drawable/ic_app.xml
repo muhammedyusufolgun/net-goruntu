@@ -1,6 +1,10 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-<path android:fillColor="#0F2541" android:pathData="M0,0H108V108H0Z"/>
-<path android:strokeColor="#38BDF8" android:strokeWidth="5" android:strokeLineCap="round" android:fillColor="#00000000" android:pathData="M19,37V20H37 M71,20H89V37 M89,71V88H71 M37,88H19V71"/>
-<path android:strokeColor="#FFFFFF" android:strokeWidth="5" android:fillColor="#00000000" android:pathData="M48,27A22,22 0,1 0,48,71A22,22 0,1 0,48,27 M64,65L83,84"/>
-<path android:fillColor="#38BDF8" android:pathData="M41,38L60,49L41,60Z"/>
+    <path android:fillColor="#0F2541" android:pathData="M0,0H108V108H0Z"/>
+    <group android:name="lens" android:scaleX="0.74" android:scaleY="0.74" android:translateX="14" android:translateY="3">
+        <path android:strokeColor="#38BDF8" android:strokeWidth="5" android:strokeLineCap="round" android:fillColor="#00000000" android:pathData="M19,37V20H37 M71,20H89V37 M89,71V88H71 M37,88H19V71"/>
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="5" android:fillColor="#00000000" android:pathData="M48,27A22,22 0,1 0,48,71A22,22 0,1 0,48,27 M64,65L83,84"/>
+        <path android:fillColor="#38BDF8" android:pathData="M41,38L60,49L41,60Z"/>
+    </group>
+    <!-- Netlik wordmark, converted to outlines for consistent launcher display. -->
+    <path android:name="Netlik" android:fillColor="#FFFFFF" android:pathData="M25.647 74.919H29.415L34.172 83.891V74.919H37.37V88H33.603L28.845 79.028V88H25.647ZM50.32 83.067V83.961H42.987Q43.1 85.065 43.784 85.617Q44.467 86.169 45.694 86.169Q46.684 86.169 47.722 85.875Q48.761 85.582 49.856 84.986V87.404Q48.743 87.825 47.63 88.039Q46.518 88.254 45.405 88.254Q42.741 88.254 41.265 86.9Q39.789 85.547 39.789 83.102Q39.789 80.702 41.239 79.326Q42.689 77.95 45.23 77.95Q47.543 77.95 48.931 79.343Q50.32 80.737 50.32 83.067ZM47.096 82.025Q47.096 81.131 46.574 80.583Q46.053 80.036 45.212 80.036Q44.301 80.036 43.731 80.548Q43.162 81.061 43.022 82.025ZM56.12 75.401V78.187H59.353V80.43H56.12V84.592Q56.12 85.275 56.392 85.516Q56.664 85.757 57.47 85.757H59.082V88H56.392Q54.534 88 53.759 87.225Q52.984 86.449 52.984 84.592V80.43H51.424V78.187H52.984V75.401ZM61.272 74.367H64.409V88H61.272ZM67.423 78.187H70.56V88H67.423ZM67.423 74.367H70.56V76.925H67.423ZM73.574 74.367H76.71V81.788L80.32 78.187H83.965L79.172 82.69L84.342 88H80.539L76.71 83.908V88H73.574Z"/>
 </vector>

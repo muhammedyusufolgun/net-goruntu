@@ -14,7 +14,7 @@ rm -rf build/classes build/dex build/gen build/native
 mkdir -p build/classes build/dex build/gen build/native/lib build/native/assets/licenses
 rm -f build/classes.zip build/unsigned.apk build/aligned.apk build/resources.zip
 "$TOOLS/aapt2" compile --dir app/src/main/res -o build/resources.zip
-"$TOOLS/aapt2" link -I "$JAR" --manifest app/src/main/AndroidManifest.xml --java build/gen --version-code 29 --version-name 5.0.0 -o build/unsigned.apk build/resources.zip
+"$TOOLS/aapt2" link -I "$JAR" --manifest app/src/main/AndroidManifest.xml --java build/gen --version-code 30 --version-name 5.0.1 -o build/unsigned.apk build/resources.zip
 if command -v javac >/dev/null; then
   javac -encoding UTF-8 -source 8 -target 8 -classpath "$JAR" -d build/classes $(find app/src/main/java build/gen -name '*.java')
 else
@@ -51,6 +51,6 @@ if [[ -n "${SIGNING_CERT_SHA256:-}" ]]; then
   [[ "$signing_mode" != test-ephemeral && "${cert,,}" == "${SIGNING_CERT_SHA256,,}" ]] || { rm -f "$OUTPUT"; echo "Unexpected signing certificate; release rejected." >&2; exit 1; }
   signing_mode=production-pinned
 fi
-printf 'version=5.0.0\nversion_code=29\nsigning_mode=%s\ncertificate_sha256=%s\napk_sha256=%s\nsource_commit=%s\n' "$signing_mode" "$cert" "$(sha256sum "$OUTPUT" | cut -d' ' -f1)" "${GITHUB_SHA:-local}" > "$(dirname "$OUTPUT")/BUILD-INFO.txt"
+printf 'version=5.0.1\nversion_code=30\nsigning_mode=%s\ncertificate_sha256=%s\napk_sha256=%s\nsource_commit=%s\n' "$signing_mode" "$cert" "$(sha256sum "$OUTPUT" | cut -d' ' -f1)" "${GITHUB_SHA:-local}" > "$(dirname "$OUTPUT")/BUILD-INFO.txt"
 "$TOOLS/aapt2" dump badging "$OUTPUT" | sed -n '1,22p'
 
