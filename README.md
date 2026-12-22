@@ -1,6 +1,12 @@
-# Net Görüntü – Video Çözümleyici 3.8.0
+# Net Görüntü – Video Çözümleyici 3.9.0
 
 Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır; internet izni yoktur.
+
+## 3.9.0 kaynak kare adayları
+- Netlik, Plaka ve Çözümleme gruplarındaki **Net kareler** eylemi, mevcut yakın/uzun/tüm video arama seçeneklerini korur; en fazla beş farklı aday sunar. Alan seçilmişse mevcut kaynak hedef takibi kullanılır, eşleşme kaybından sonraki izlenemeyen kareler değerlendirilmez.
+- Adaylar yalnızca orijinal çözünürlükteki luma örneklerinden; komşu yönlerdeki kenar tutarlılığı, P90−P10 kontrastı, tutarsız yerel kalıntı (gürültü göstergesi) ve uç değer oranı ile sıralanır. Puan göreli sezgisel bir ölçüttür, karakter okuma olasılığı değildir. Aynı örnek dizileri ve üç kareden yakın adaylar elenir; bellekte en çok 32 adayın metadatası tutulur.
+- Seçilen adayın gerçek kare numarası ve varsa izlenen kırpma koordinatı korunur. Mevcut filtreler ile kaynak/işlenmiş karşılaştırması yeniden hazırlanır. Tarama yöntemi, kapsamı, aday ölçümleri ve seçilen adayın koordinatları yerel denetim günlüğüne kaydedilir. Kaynak dosyaya yazılmaz.
+- 3.9 puanı sentetik kenar, bulanıklık, gürültü, kırpma ve tekrar örnekleriyle test edilir. Ölçüt gerçek kayıtta kimlik veya plaka doğrulaması sağlamaz.
 
 ## 3.8.0 uyarlanabilir işlemci profili ve termal koruma
 - Cihaz testiyle başarıyla doğrulanan CPU/GPU medyan süreleri uygulama sürecinde en çok **5 dakika** tutulur. Otomatik mod uygun 128×128 veya 256×256 / 31 katsayı ölçümü varsa, aynı GPU sürücüsü ve bilinen, değişmemiş Android termal durumu için kullanır. İşlem sırasında yeni GPU bağlamı yine dört yönlü tam öz testi geçmek zorundadır. Ölçüm değişen sürücü/durum, süre aşımı, GPU hata/uyuşmazlığı veya yeniden tanılama halinde yenilenir. Termal durum alınamıyorsa önbellek kullanılmaz. Cihaz testi sonrası kare/MP4 önizleme anahtarları yenilenir; kaynak korunur.

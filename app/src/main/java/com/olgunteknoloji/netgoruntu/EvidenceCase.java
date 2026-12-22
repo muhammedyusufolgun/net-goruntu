@@ -18,7 +18,7 @@ import java.util.zip.*;
 
 /** Private case workspace, byte-for-byte import, hash chained and device-signed audit entries. */
 final class EvidenceCase {
-    static final String VERSION="3.8.0";
+    static final String VERSION="3.9.0";
     final Context context; final File dir,source,diagnostic,metadata,indexBin,indexTsv,audit,engineVersion,publicKey;
     final String id,name; String operator; String sha256="",sha512="",head="GENESIS"; long sourceBytes=0; int seq=0;
     final PrivateKey signing; final String certificatePem;

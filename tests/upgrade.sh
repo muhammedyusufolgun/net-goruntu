@@ -4,10 +4,11 @@ cd "$(dirname "$0")/.."
 D="$(mktemp -d)"; trap 'rm -rf "$D"' EXIT
 SRC=app/src/main/java/com/olgunteknoloji/netgoruntu
 mkdir -p "$D/classes"
-SOURCES=(tests/android/graphics/RectF.java tests/android/graphics/Bitmap.java tests/host-stubs/org/json/*.java "$SRC/TemporalFusion.java" "$SRC/Restoration.java" "$SRC/ComputeBackend.java" "$SRC/TargetTrack.java" "$SRC/SuperResolution.java" "$SRC/Recipe.java" "$SRC/Perspective.java" "$SRC/DetailMode.java" "$SRC/AutoTune.java" "$SRC/FrameFilters.java" "$SRC/PlaybackTiming.java" "$SRC/SourceAnalysis.java" tests/com/olgunteknoloji/netgoruntu/UpgradeTest.java)
+SOURCES=(tests/android/graphics/RectF.java tests/android/graphics/Bitmap.java tests/host-stubs/org/json/*.java "$SRC/TemporalFusion.java" "$SRC/Restoration.java" "$SRC/ComputeBackend.java" "$SRC/TargetTrack.java" "$SRC/SuperResolution.java" "$SRC/Recipe.java" "$SRC/Perspective.java" "$SRC/DetailMode.java" "$SRC/AutoTune.java" "$SRC/FrameFilters.java" "$SRC/PlaybackTiming.java" "$SRC/SourceAnalysis.java" "$SRC/FrameRanking.java" tests/com/olgunteknoloji/netgoruntu/FrameRankingTest.java tests/com/olgunteknoloji/netgoruntu/UpgradeTest.java)
 if command -v javac >/dev/null; then javac -d "$D/classes" "${SOURCES[@]}"
 else java -m jdk.compiler/com.sun.tools.javac.Main -d "$D/classes" "${SOURCES[@]}"; fi
 java -cp "$D/classes" com.olgunteknoloji.netgoruntu.UpgradeTest
+java -cp "$D/classes" com.olgunteknoloji.netgoruntu.FrameRankingTest
 FF="${FFMPEG:-ffmpeg}"; FP="${FFPROBE:-ffprobe}"
 "$FF" -v error -y -f lavfi -i testsrc2=size=160x80:rate=10 -frames:v 20 -c:v libx264 -pix_fmt yuv420p "$D/in.mp4"
 hash="$(sha256sum "$D/in.mp4")"

@@ -194,7 +194,7 @@ public final class MainActivity extends Activity {
         addDirection(detail);
         addFilterRow(detail,profile("Kontrast",AutoTune.CONTRAST),profile("Gürültü",AutoTune.DENOISE));
         Button detailPixel=makePixelButton();groupActions.add(detailPixel);
-        addFilterRow(detail,groupAction("Net kare ara",this::findSharp),detailPixel);
+        addFilterRow(detail,groupAction("Net kareler",this::findSharp),detailPixel);
         add(filters,detail,-2);
 
         LinearLayout plate=goalPanel(AnalysisPreset.PLATE,"Plaka ve yazı inceleme","Hedef: Küçük karakterleri koruyarak seçili alanı inceleme.");
@@ -202,7 +202,7 @@ public final class MainActivity extends Activity {
         addFilterRow(plate,multiButton(),profile("Gri ton",AutoTune.GRAY));addWindow(plate);addRestoration(plate);
         addDirection(plate);
         addFilterRow(plate,groupAction("Plaka adayı bul",this::findPlateCandidate),groupAction("Alan seç",()->select(false)));
-        addFilterRow(plate,groupAction("Net kare ara",this::findSharp),groupAction("Perspektif",this::beginPerspective));
+        addFilterRow(plate,groupAction("Net kareler",this::findSharp),groupAction("Perspektif",this::beginPerspective));
         Button pixel=makePixelButton();groupActions.add(pixel);add(plate,pixel,36);space(plate,5);add(plate,trackButton(),38);space(plate,5);
         add(filters,plate,-2);
 
@@ -211,7 +211,7 @@ public final class MainActivity extends Activity {
         addFilterRow(analysis,profile("Gece",AutoTune.NIGHT),profile("Kontrast",AutoTune.CONTRAST),profile("Gürültü",AutoTune.DENOISE));
         addFilterRow(analysis,profile("Gri ton",AutoTune.GRAY),profile("Normalize",AutoTune.NORMALIZE),profile("Deinterlace",AutoTune.DEINTERLACE));
         addFilterRow(analysis,profile("Netlik",AutoTune.DETAIL),multiButton());addWindow(analysis);addRestoration(analysis);
-        addFilterRow(analysis,groupAction("Kareye git",this::seekExact),groupAction("Net kare ara",this::findSharp));
+        addFilterRow(analysis,groupAction("Kareye git",this::seekExact),groupAction("Net kareler",this::findSharp));
         add(filters,analysis,-2);
 
         manualGoal=button("Tüm filtreler / manuel",false,()->applyGoal(AnalysisPreset.MANUAL));add(filters,manualGoal,38);space(filters,5);
@@ -329,7 +329,7 @@ public final class MainActivity extends Activity {
             public void onProgressChanged(SeekBar b,int n,boolean user){if(user&&loaded&&!busy){current=n;updateFrameText();requestPreview(false,false);}}public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){if(loaded&&!busy)requestPreview(false,false);}
         });add(nav,timeline,32);LinearLayout n=row();back=button("−10",false,()->move(-10));prev=button("◀ Kare",false,()->move(-1));next=button("Kare ▶",false,()->move(1));forward=button("+10",false,()->move(10));equal(n,back,prev,next,forward);add(nav,n,-2);space(nav,5);
         LinearLayout modes=row();originalMode=button("Orijinal",false,()->selectMode(0));processedMode=button("İşlenmiş",false,()->selectMode(1));compareMode=button("Karşılaştır",false,()->selectMode(2));equal(modes,originalMode,processedMode,compareMode);add(nav,modes,-2);updateModeButtons();space(nav,5);
-        LinearLayout extra=row();seekExact=button("Kareye git",false,this::seekExact);find=button("Net kare ara",false,this::findSharp);equal(extra,seekExact,find);add(nav,extra,-2);space(nav,5);
+        LinearLayout extra=row();seekExact=button("Kareye git",false,this::seekExact);find=button("Net kareler",false,this::findSharp);equal(extra,seekExact,find);add(nav,extra,-2);space(nav,5);
         pixelView=makePixelButton();add(nav,pixelView,36);add(main,nav,-2);space(main,6);
         add(main,buildGoals(),-2);space(main,6);
         add(main,buildTiming(),-2);space(main,6);
@@ -593,12 +593,12 @@ public final class MainActivity extends Activity {
             x=nx;y=ny;prev=data;return true;
         }
         RectF region(){return new RectF(x/(float)w,y/(float)h,(x+rw)/(float)w,(y+rh)/(float)h);}
-        double score(byte[] data){return SourceAnalysis.measure(data,w,h,x,y,x+rw,y+rh).score();}
+        void rank(FrameRanking ranking,int frame,byte[] data){ranking.offer(frame,data,w,h,x,y,x+rw,y+rh);}
     }
     void findSharp(){
         if(!loaded||busy)return;
         String[] options=crop==null?new String[]{"Yakın ±15 kare","Yakın ±150 kare","Tüm video"}:new String[]{"Yakın ±15 kare","İleri 150 kare (hedef takibi)","Videonun kalanı (hedef takibi)"};
-        new AlertDialog.Builder(this).setTitle("Net kare arama kapsamı").setItems(options,(d,i)->searchSharp(i)).setNegativeButton("Vazgeç",null).show();
+        new AlertDialog.Builder(this).setTitle("Kaynak kare arama kapsamı").setItems(options,(d,i)->searchSharp(i)).setNegativeButton("Vazgeç",null).show();
     }
     void searchSharp(int scope){
         if(!loaded||busy)return;final Input in=snapshot();start("Kaynak çözünürlükte kareler taranıyor…");
@@ -607,18 +607,17 @@ public final class MainActivity extends Activity {
             if((long)size*5>Runtime.getRuntime().maxMemory()*.65)throw new IOException("Kaynak çözünürlük için cihaz belleği yetersiz.");
             int lo=scope==0?Math.max(0,in.frame-15):in.crop!=null?in.frame:scope==1?Math.max(0,in.frame-150):0;
             int hi=scope==0?Math.min(in.total-1,in.frame+15):scope==1?Math.min(in.total-1,in.frame+150):in.total-1;
-            final int[] best={in.frame},used={0};final double[] high={-1};final RectF[] bestCrop={in.crop};
+            final int[] used={0};final FrameRanking ranking=new FrameRanking(in.frame);
             if(in.crop==null){
                 engine.scanRaw(in.ec.source,in.md,lo,hi,w,h,(i,bytes)->{
-                    double score=SourceAnalysis.measure(bytes,w,h,0,0,w,h).score();used[0]++;
-                    if(score>high[0]||score==high[0]&&Math.abs(i-in.frame)<Math.abs(best[0]-in.frame)){best[0]=i;high[0]=score;}return true;
+                    ranking.offer(i,bytes,w,h,0,0,w,h);used[0]++;return true;
                 },in.ec.diagnostic,this::report);
             }else{
                 final SearchTarget[] forward={null};final byte[][] initial={null};
                 engine.scanRaw(in.ec.source,in.md,in.frame,hi,w,h,(i,bytes)->{
                     if(forward[0]==null){initial[0]=bytes;forward[0]=new SearchTarget(bytes,w,h,in.crop);}
                     else if(!forward[0].advance(bytes))return false;
-                    used[0]++;double score=forward[0].score(bytes);if(score>high[0]){high[0]=score;best[0]=i;bestCrop[0]=forward[0].region();}
+                    used[0]++;forward[0].rank(ranking,i,bytes);
                     return true;
                 },in.ec.diagnostic,(f,l)->report(scope==0?.55*f:f,l));
                 // Backward search for the short scope in bounded chunks at native scale.
@@ -631,16 +630,55 @@ public final class MainActivity extends Activity {
                         engine.scanRaw(in.ec.source,in.md,begin,end,w,h,(i,bytes)->{buf.add(bytes);return true;},in.ec.diagnostic,(f,l)->{});
                         for(int k=buf.size()-1;k>=0;k--){
                             engine.check();byte[] bytes=buf.get(k);if(!trace.advance(bytes)){good=false;break;}
-                            used[0]++;double score=trace.score(bytes);if(score>high[0]){high[0]=score;best[0]=begin+k;bestCrop[0]=trace.region();}
+                            used[0]++;trace.rank(ranking,begin+k,bytes);
                         }
                         buf.clear();end=begin-1;report(.55+.45*(in.frame-end-1)/(in.frame-lo),"Önceki hedef kareleri inceleniyor");
                     }
                 }
             }
-            int n=best[0],count=used[0];RectF tracked=bestCrop[0];
-            in.ec.append("SHARP_FRAME_SEARCH",new JSONObject().put("first_requested",lo).put("last_requested",hi).put("starting_frame",in.frame).put("selected_frame",n).put("matched_frames",count).put("native_width",w).put("native_height",h).put("tracked_crop",tracked==null?JSONObject.NULL:Recipe.rectJson(tracked)));
-            postUi(()->{current=n;crop=tracked;trackAnchor=-1;if(n!=in.frame)perspective=null;timeline.setProgress(n);updateFrameText();updateMaskControls();finish(count+" kaynak kare incelendi"+(in.crop!=null&&count<hi-lo+1?" • Eşleşme sınırı":""));requestPreview(false,false);});
+            engine.check();
+            int count=used[0];List<FrameRanking.Candidate> candidates=ranking.top();JSONArray records=new JSONArray();
+            for(FrameRanking.Candidate c:candidates)records.put(candidateJson(c,w,h,in.crop!=null));
+            in.ec.append("SHARP_FRAME_CANDIDATES",new JSONObject().put("method",FrameRanking.METHOD).put("first_requested",lo).put("last_requested",hi).put("starting_frame",in.frame).put("matched_frames",count).put("native_width",w).put("native_height",h).put("candidates",records).put("recognition",false));
+            postUi(()->showFrameCandidates(in,candidates,count,hi-lo+1,w,h));
         }catch(Exception|OutOfMemoryError e){postUi(()->fail(e instanceof Exception?(Exception)e:new IOException("Kare arama bellek sınırı.")));}});
+    }
+    static RectF candidateCrop(FrameRanking.Candidate c,int w,int h){
+        return new RectF(c.l/(float)w,c.t/(float)h,c.r/(float)w,c.b/(float)h);
+    }
+    static JSONObject candidateJson(FrameRanking.Candidate c,int w,int h,boolean roi)throws JSONException{
+        return new JSONObject().put("frame_zero_based",c.frame).put("source_score",c.q.score)
+                .put("contrast_p90_p10",c.q.contrast).put("noise_indicator",c.q.noise)
+                .put("clipped_percent",c.q.clipped).put("edge_coherence_percent",c.q.coherence)
+                .put("samples",c.q.samples).put("source_area_width",c.r-c.l).put("source_area_height",c.b-c.t)
+                .put("tracked_crop",roi?Recipe.rectJson(candidateCrop(c,w,h)):JSONObject.NULL);
+    }
+    void showFrameCandidates(Input in,List<FrameRanking.Candidate> candidates,int count,int requested,int w,int h){
+        String status=count+" / "+requested+" kaynak kare"+(in.crop!=null&&count<requested?" • Hedef eşleşmesi sınırlı":"");
+        finish(status);
+        if(candidates.isEmpty()){
+            new AlertDialog.Builder(this).setTitle("Kare adayı yok").setMessage("İncelenebilir bir kaynak alanı bulunamadı. Daha geniş bir alan seçip tekrar deneyin.").setPositiveButton("Tamam",null).show();
+            requestPreview(false,false);return;
+        }
+        String[] items=new String[candidates.size()];
+        for(int i=0;i<items.length;i++){
+            FrameRanking.Candidate c=candidates.get(i);
+            String timestamp="";try{timestamp=" • "+fmt(FfEngine.frameAt(in.ec.indexBin,c.frame).pts)+" sn";}catch(IOException ignored){}
+            items[i]=String.format(Locale.forLanguageTag("tr-TR"),"Kare %d%s • %.1f/100 ayrıntı puanı\n%d×%d px • Kenar tutarlılığı %.0f%%\nKontrast %.0f • Gürültü %.1f • Doygun uç %.1f%%",c.frame+1,timestamp,c.q.score,c.r-c.l,c.b-c.t,c.q.coherence,c.q.contrast,c.q.noise,c.q.clipped);
+        }
+        new AlertDialog.Builder(this).setTitle("Kaynak kare adayları\n"+status+"\nPuan, plaka doğrulaması değildir.")
+                .setItems(items,(d,i)->selectFrameCandidate(in,candidates.get(i),w,h,count))
+                .setNegativeButton("Vazgeç",(d,i)->requestPreview(false,false))
+                .setOnCancelListener(d->requestPreview(false,false)).show();
+    }
+    void selectFrameCandidate(Input in,FrameRanking.Candidate selected,int w,int h,int count){
+        if(!loaded||busy||evidence!=in.ec)return;
+        final RectF tracked=in.crop==null?null:candidateCrop(selected,w,h);
+        start("Kare adayı hazırlanıyor…");
+        work.execute(()->{try{
+            in.ec.append("SHARP_FRAME_SELECTED",candidateJson(selected,w,h,in.crop!=null).put("method",FrameRanking.METHOD).put("starting_frame",in.frame).put("matched_frames",count));
+            postUi(()->{current=selected.frame;crop=tracked;trackAnchor=-1;if(current!=in.frame)perspective=null;timeline.setProgress(current);updateFrameText();updateMaskControls();finish("Kaynak kare seçildi");setViewMode(2);requestPreview(false,false);});
+        }catch(Exception e){postUi(()->fail(e));}});
     }
     void updatePlayColor(boolean active){playRequested=active;refreshPlayAppearance();}
     void refreshPlayAppearance(){
