@@ -262,7 +262,7 @@ final class FfEngine {
     }
     List<String> temporalTranscode(File source,Meta meta,Recipe r,boolean presentation,boolean comparison,int w,int h,File idx,File out,File diag,File audit,Progress progress)throws Exception{
         if(r.first!=0)throw new IOException("Çok kare: başlangıç karesi sıfır olmalıdır.");
-        check();int total=r.last+1,size=TemporalFusion.size(w,h);
+        check();int total=r.last+1,size=TemporalFusion.size(w,h);int radius=effectiveRadius(r,w,h);lastEffectiveTemporalWindow=2*radius+1;
         if(r.trackingEnabled()&&presentation&&!r.masks.isEmpty())throw new IOException("Hedef takibi ile sunum maskesi birlikte uygulanamaz. Maskeyi kapatın veya takibi kaldırın.");
         lastTrackValid=0;lastRestorationAreaFallbackFrames=0;lastCpuPasses=0;lastGpuPasses=0;lastGpuFull=0;lastGpuSamples=0;lastGpuDiscarded=0;lastComputeStatus="";
         TargetTrack.Point[] track=r.trackingEnabled()?trackPlan(source,meta,r,w,h,total,diag,(f,l)->progress.update(.25*f,l)):null;
@@ -270,7 +270,6 @@ final class FfEngine {
         TemporalFusion.Area initialRoi=temporalArea(r,w,h);
         int cropW=track==null?w:(initialRoi.r-initialRoi.l)&~1,cropH=track==null?h:(initialRoi.b-initialRoi.t)&~1;
         int scale=r.sampleScale();
-        int radius=effectiveRadius(r,w,h);lastEffectiveTemporalWindow=2*radius+1;
         At first=frameAt(idx,0),last=frameAt(idx,total-1);
         double fps=Double.isFinite(meta.fps)&&meta.fps>0?meta.fps:25,step=1/fps;
         boolean known=Double.isFinite(first.pts)&&Double.isFinite(last.pts)&&last.pts>=first.pts;

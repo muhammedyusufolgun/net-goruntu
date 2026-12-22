@@ -24,7 +24,9 @@ public final class AnalysisPresetTest {
             require(p.n>=0&&p.n<=8,"plate profile denoising exceeded 8: "+p.n);
             require(n.n>=0&&n.n<=10,"sharpness profile denoising exceeded 10: "+n.n);
             require(!p.deint&&!p.gray&&p.s>=0&&p.s<=100,"plate conservative defaults");
-            require(DetailMode.axes(AutoTune.resolveProfiles(st,pf))==AutoTune.HORIZONTAL,"auto direction must follow source cue");
+            int direction=DetailMode.axes(AutoTune.resolveProfiles(st,pf));
+            require(direction==(noise<=15?AutoTune.HORIZONTAL:AutoTune.HORIZONTAL|AutoTune.VERTICAL),"automatic direction must follow reliable source cues and preserve both axes when noisy");
+            require(DetailMode.axes(AutoTune.resolveProfiles(st,pf|AutoTune.VERTICAL))==AutoTune.VERTICAL,"manual direction must remain unchanged");
         }
         System.out.println("PASS goal recipes: mutually exclusive presets, bounded denoising, adaptive direction, manual detection and playback independence.");
     }
