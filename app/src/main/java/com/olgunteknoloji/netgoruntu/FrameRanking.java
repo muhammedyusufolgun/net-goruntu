@@ -30,7 +30,7 @@ final class FrameRanking {
         for(int i=0;i<256;i++){sum+=histogram[i];if(sum>=goal)return i;}return 255;
     }
     static Quality measure(byte[] a,int w,int h,int l,int t,int r,int b){
-        if(w<1||h<1||a.length!=(long)w*h||l<0||t<0||r>w||b>h||r-l<3||b-t<3)return null;
+        if(w<1||h<1||(a.length!=(long)w*h&&a.length!=(long)w*h+2L*((w+1)/2)*((h+1)/2))||l<0||t<0||r>w||b>h||r-l<3||b-t<3)return null;
         int step=Math.max(1,(int)Math.ceil(Math.sqrt((r-l)*(double)(b-t)/100000.0)));
         int[] hist=new int[256];int count=0,clipped=0;
         double energy=0,supported=0,noise=0;
@@ -92,3 +92,4 @@ final class FrameRanking {
     }
     List<Candidate> top(){return new ArrayList<>(pool.subList(0,Math.min(LIMIT,pool.size())));}
 }
+

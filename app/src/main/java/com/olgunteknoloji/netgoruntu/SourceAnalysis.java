@@ -39,21 +39,22 @@ final class SourceAnalysis {
             int at=(j+1)*z+i+1;y[at]=y[at-z]+sy;e[at]=e[at-z]+se;v[at]=v[at-z]+sv;q[at]=q[at-z]+sq;
         }}
         Candidate best=null;
-        for(int hh=7;hh<=Math.min(h/3,100);hh=Math.max(hh+1,(int)Math.round(hh*1.38))){
-            int pad=Math.max(2,hh/4),step=Math.max(2,hh/4);
+        boolean smallSelection=!penalizeOverlay&&Math.max(w,h)<=240;
+        for(int hh=smallSelection?4:7;hh<=Math.min(h/3,100);hh=Math.max(hh+1,(int)Math.round(hh*1.38))){
+            int pad=Math.max(2,hh/4),step=smallSelection&&hh<=9?1:Math.max(2,hh/4);
             for(double ratio:new double[]{2.2,3.0,4.0,5.0}){
                 int ww=(int)Math.round(hh*ratio);if(ww>w*.65)continue;
                 for(int top=pad;top+hh+pad<=h;top+=step)for(int left=pad;left+ww+pad<=w;left+=step){
                     int right=left+ww,bottom=top+hh,area=ww*hh;
                     double mean=avg(y,z,left,top,right,bottom);
-                    if(mean<112)continue;
+                    if(mean<(smallSelection?55:112))continue;
                     double outer=(sum(y,z,left-pad,top-pad,right+pad,bottom+pad)-sum(y,z,left,top,right,bottom))/(double)((ww+2*pad)*(hh+2*pad)-area);
                     double outside=mean-outer;
-                    if(outside<9)continue;
+                    if(outside<(smallSelection?12:9))continue;
                     int margin=Math.max(1,hh/6);
                     double gx=avg(e,z,left+margin,top+margin,right-margin,bottom-margin),gy=avg(v,z,left+margin,top+margin,right-margin,bottom-margin);
                     double variance=avg(q,z,left,top,right,bottom)-mean*mean;
-                    if(gx<3||variance<100||(gx<gy*.60&&outside<35))continue;
+                    if(gx<3||variance<(smallSelection?45:100)||(gx<gy*.60&&outside<35))continue;
                     // Reject strong uniform bars and reward text-like interior over surrounding texture.
                     double uniform=Math.sqrt(variance);
                     double[] sides={
@@ -79,3 +80,4 @@ final class SourceAnalysis {
         return best;
     }
 }
+

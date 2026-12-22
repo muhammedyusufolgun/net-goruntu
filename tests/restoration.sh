@@ -28,6 +28,12 @@ for name in ['large-rl','large-rl-compare']:
     v=p['streams'][0]
     assert len(p['frames'])==3 and v['codec_name']=='h264' and (v['width'],v['height'])==(960*(2 if 'compare' in name else 1),540),name
     print('PASS',name,'unchanged 2x geometry / all 3 source frames / H.264')
+for name,ww in [('local',168),('local-compare',336)]:
+    p=json.loads(subprocess.check_output([fp,'-v','error','-select_streams','v:0','-show_streams','-show_frames','-of','json',str(d/(name+'.mp4'))]))
+    v=p['streams'][0]
+    assert len(p['frames'])==4 and (v['width'],v['height'])==(ww,132) and v['codec_name']=='h264',name
+    assert max(abs(float(f['pts_time'])-i*.1) for i,f in enumerate(p['frames']))<.001
+    print('PASS',name,'4 source frames, cropped 2x dimensions and timing')
 for a,b in [('auto','strict'),('auto-compare','strict-compare')]:
     def frames(name):
         return subprocess.check_output(['ffmpeg','-v','error','-i',str(d/(name+'.mp4')),'-map','0:v:0','-f','rawvideo','-pix_fmt','yuv420p','-'])

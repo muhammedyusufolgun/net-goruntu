@@ -56,7 +56,7 @@ jobs:
           TMP="$RUNNER_TEMP/java-preflight"
           mkdir -p "$TMP/gen" "$TMP/classes"
           "$TOOLS/aapt2" compile --dir app/src/main/res -o "$TMP/resources.zip"
-          "$TOOLS/aapt2" link -I "$ANDROID_SDK_ROOT/platforms/android-35/android.jar" --manifest app/src/main/AndroidManifest.xml --java "$TMP/gen" --version-code 30 --version-name 5.0.1 -o "$TMP/base.apk" "$TMP/resources.zip"
+          "$TOOLS/aapt2" link -I "$ANDROID_SDK_ROOT/platforms/android-35/android.jar" --manifest app/src/main/AndroidManifest.xml --java "$TMP/gen" --version-code 31 --version-name 5.1.0 -o "$TMP/base.apk" "$TMP/resources.zip"
           javac -encoding UTF-8 -source 8 -target 8 -classpath "$ANDROID_SDK_ROOT/platforms/android-35/android.jar" -d "$TMP/classes" $(find app/src/main/java "$TMP/gen" -name '*.java')
       - name: Offline UI and manifest regression
         run: |

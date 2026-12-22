@@ -200,7 +200,7 @@ public final class MainActivity extends Activity {
         addFilterRow(detail,groupAction("Net kareler",this::findSharp),detailPixel);
         add(filters,detail,-2);
 
-        LinearLayout plate=goalPanel(AnalysisPreset.PLATE,"Plaka ve yazı inceleme","Hedef: Küçük karakterleri koruyarak seçili alanı inceleme.");
+        LinearLayout plate=goalPanel(AnalysisPreset.PLATE,"Plaka ve yazı inceleme","Önce plaka alanını seçin; Net kareler ile en iyi kaynak kareyi bulun.");
         addFilterRow(plate,profile("Plaka",AutoTune.PLATE),profile("Yazı",AutoTune.TEXT),profile("Netlik",AutoTune.DETAIL));
         addFilterRow(plate,multiButton(),profile("Gri ton",AutoTune.GRAY));addWindow(plate);addRestoration(plate);
         addDirection(plate);
@@ -541,7 +541,15 @@ public final class MainActivity extends Activity {
         ensureRaw(in,e);AutoTune.Stats st=(in.flags&(AutoTune.AUTO|AutoTune.DETAIL|AutoTune.PLATE|AutoTune.PERSON|AutoTune.VEHICLE|AutoTune.TEXT|AutoTune.HORIZONTAL|AutoTune.VERTICAL))!=0?AutoTune.analyze(rawBitmap,in.crop):AutoTune.NEUTRAL;
         AutoTune.Values v=AutoTune.combine(st,in.flags,in.b,in.c,in.g,in.s,in.n);
         int resolved=AutoTune.resolveProfiles(st,in.flags);
-        if((resolved&TemporalFusion.FLAG)!=0&&DetailMode.textual(resolved)&&SuperResolution.supported(rawBitmap.getWidth(),rawBitmap.getHeight()))resolved|=SuperResolution.FLAG;
+        int sw=rawBitmap.getWidth(),sh=rawBitmap.getHeight();
+        if((resolved&TemporalFusion.FLAG)!=0&&DetailMode.textual(resolved)){
+            if(SuperResolution.supported(sw,sh))resolved|=SuperResolution.FLAG;
+            else if(in.crop!=null&&(in.flags&TargetTrack.FLAG)==0&&in.masks.isEmpty()){
+                int l=Math.max(0,Math.min(sw-2,Recipe.evenFloor(in.crop.left,sw))),t=Math.max(0,Math.min(sh-2,Recipe.evenFloor(in.crop.top,sh)));
+                int rw=Math.max(2,Math.min((sw-l)&~1,Recipe.evenFloor(in.crop.width(),sw))),rh=Math.max(2,Math.min((sh-t)&~1,Recipe.evenFloor(in.crop.height(),sh)));
+                if(SuperResolution.localPatch(sw,sh,new TemporalFusion.Area(l,t,l+rw,t+rh))!=null)resolved|=SuperResolution.FLAG|SuperResolution.LOCAL;
+            }
+        }
         Recipe result=new Recipe(v.b,v.c,v.g,v.s,v.n,v.gray,v.norm,v.deint||(((in.flags&(AutoTune.AUTO|TemporalFusion.FLAG))!=0)&&in.md.interlaced),in.rot,in.crop,in.masks,0,Math.max(0,in.total-1),false,in.speed,resolved).withTiming(in.speed,in.frameRate).withPerspective(in.perspective).withComputeMode(in.computeMode);
         if((in.flags&TargetTrack.FLAG)!=0&&in.crop!=null)result=result.withTracking(in.frame);
         return result.superEnabled()||result.trackingEnabled()?result.alignCrop(rawBitmap.getWidth(),rawBitmap.getHeight()):result;
@@ -564,17 +572,19 @@ public final class MainActivity extends Activity {
             base=deintPng;
         }
         Preview x=new Preview();x.full=rawBitmap;x.ref=reference(rawBitmap,r);x.recipe=r;
-        String graph=r.graph(in.presentation,false,false);File result=new File(in.ec.dir,"live-processed.png");
+        String graph=r.processingStream().graph(in.presentation,false,false);File result=new File(in.ec.dir,"live-processed.png");
         if(r.rawPipeline()){
             int w=rawBitmap.getWidth(),h=rawBitmap.getHeight();String key=in.frame+"|window="+r.temporalWindow()+"|adaptive="+((r.profiles&TemporalFusion.ADAPTIVE)!=0)+"|deint="+r.deinterlace+"|compute="+r.computeMode+"|sr="+r.superEnabled()+"|"+((r.superEnabled()||r.restorationEnabled())?r.sharpness+"|"+r.noise+"|"+r.profiles:"")+"|"+(r.crop==null?"full":Recipe.rectJson(r.crop).toString());
             if(temporalOwner!=in.ec||!key.equals(temporalKey)||temporalRaw==null||!temporalRaw.isFile()){
                 temporalOwner=null;temporalKey="";temporalRaw=new File(in.ec.dir,"live-temporal.yuv");
                 temporalSummary=previewEngine.temporalFrame(in.ec.source,in.md,r,in.frame,in.total,w,h,temporalRaw,in.ec.diagnostic);
                 temporalOwner=in.ec;temporalKey=key;
-                int radius=previewEngine.effectiveRadius(r,w,h);
+                int radius=previewEngine.effectiveRadiusForSource(r,w,h);
                 in.ec.append("TEMPORAL_FRAME_RECONSTRUCTED",new JSONObject().put("center_frame_zero_based",in.frame).put("first_candidate",Math.max(0,in.frame-radius)).put("last_candidate",Math.min(in.total-1,in.frame+radius)).put("requested_window",r.temporalWindow()).put("effective_window",2*radius+1).put("result",temporalSummary).put("recipe",r.json()));
             }
-            previewEngine.temporalPreview(temporalRaw,w*r.sampleScale(),h*r.sampleScale(),graph,result,in.ec.diagnostic);x.processed=bitmap(result);x.temporalSummary=temporalSummary;
+            TemporalFusion.Area previewArea=FfEngine.temporalArea(r,w,h);
+            int pw=r.localSuperEnabled()?previewArea.r-previewArea.l:w,ph=r.localSuperEnabled()?previewArea.b-previewArea.t:h;
+            previewEngine.temporalPreview(temporalRaw,pw*r.sampleScale(),ph*r.sampleScale(),graph,result,in.ec.diagnostic);x.processed=bitmap(result);x.temporalSummary=temporalSummary;
         }else{
             
             if("null".equals(graph)&&!r.deinterlace)x.processed=rawBitmap;
@@ -606,9 +616,10 @@ public final class MainActivity extends Activity {
             postUi(()->{previewRunning=false;if(!busy&&!videoVisible&&loaded&&evidence==in.ec&&current==in.frame&&token==revision){
                 shownFrame=in.frame;
                 String size=x.ref.getWidth()+"×"+x.ref.getHeight()+" px";
+                String sourceNotice=(in.crop!=null||(in.flags&(AutoTune.PLATE|AutoTune.TEXT))!=0)&&x.ref.getWidth()<160?"\nDüşük kaynak ayrıntısı: plakayı tek başına seçip Net kareler ile videoyu tarayın. Büyütme yeni harf bilgisi değildir.":"";
                 String count=!x.recipe.temporalRequested()||x.temporalSummary.isEmpty()?"Tek kare":x.temporalSummary.split(" ")[0]+" kaynak kare";
                 int srStatus=x.temporalSummary.indexOf("2×: ");if(srStatus<0)srStatus=x.temporalSummary.indexOf("Kurtarma: ");
-                comparisonInfo.setText(size+(x.recipe.superEnabled()?" → "+x.processed.getWidth()+"×"+x.processed.getHeight()+" örnekleme":"")+" • "+count+(x.pixelDiff>=0?" • Piksel farkı "+String.format(Locale.US,"%.1f",x.pixelDiff).replace('.',',')+"/255":"")+(srStatus>=0?"\n"+x.temporalSummary.substring(srStatus):x.ref.getWidth()<64||x.ref.getHeight()<20?"\nKüçük kaynak alanı; karakterler doğrulanamayabilir.":""));
+                comparisonInfo.setText(size+(x.recipe.superEnabled()?" → "+x.processed.getWidth()+"×"+x.processed.getHeight()+" örnekleme":"")+" • "+count+(x.pixelDiff>=0?" • Piksel farkı "+String.format(Locale.US,"%.1f",x.pixelDiff).replace('.',',')+"/255":"")+(srStatus>=0?"\n"+x.temporalSummary.substring(srStatus):x.ref.getWidth()<64||x.ref.getHeight()<20?"\nKüçük kaynak alanı; karakterler doğrulanamayabilir.":"")+sourceNotice);
                 comparisonInfo.setVisibility(View.VISIBLE);viewer.presentation=in.presentation;viewer.temporal=x.recipe.temporalRequested();viewer.superSample=x.recipe.superEnabled();viewer.setImages(x.ref,x.processed,reset);state.setText("Orijinal "+x.full.getWidth()+"×"+x.full.getHeight()+" • İşlenmiş "+x.processed.getWidth()+"×"+x.processed.getHeight());
                 Recipe r=x.recipe;effective.setText((x.temporalSummary.isEmpty()?"":x.temporalSummary+"\n")+"Kaynak alan "+x.ref.getWidth()+"×"+x.ref.getHeight()+" px • "+(r.superEnabled()?"2× alt piksel çözümleme • ":"")+(r.restorationEnabled()?"İstenen: "+Restoration.label(r.profiles)+" • "+DetailMode.directionLabel(r.profiles)+" • "+DetailMode.blurSize(r.profiles)+" px • ":!r.superEnabled()&&DetailMode.active(r.profiles)?DetailMode.directionLabel(r.profiles)+" ters filtre • "+DetailMode.blurSize(r.profiles)+" px • ":"")+"Etkin: Parlaklık "+r.brightness+" • Kontrast "+r.contrast+" • Gama "+r.gamma+" • Netlik "+r.sharpness+" • Gürültü "+r.noise+(r.speed<1?" • "+PlaybackTiming.speedLabel(r.speed):"")+"\n"+x.quality);
                 progressLabel.setText(token==revision?"Kare hazır":"Canlı filtre uygulanıyor…");progress.setIndeterminate(token!=revision);if(token==revision)progress.setProgress(100);

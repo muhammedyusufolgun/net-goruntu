@@ -1,6 +1,13 @@
-# Net Görüntü – Video Çözümleyici 5.0.1
+# Net Görüntü – Video Çözümleyici 5.1.0
 
 Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır.
+
+## 5.1.0 plaka odaklı kaynak ayrıntısı
+- Net kareler, gerçek çözücüden gelen I420 karelerin luma düzlemini doğru değerlendirir; karakterleri tahmin etmek yerine kaynak ayrıntısı yüksek kareleri sıralar.
+- Plaka/yazı ve çok kare seçildiğinde, büyük videoda küçük sabit bir kaynak alanı seçilirse 2× alt piksel çözümleme yerel olarak kullanılabilir. Alan çevresindeki kaynak pikseller hizalama için korunur. Kırpma yalnızca bir defa uygulanır. Önizleme, işlenmiş ve karşılaştırmalı MP4 aynı yerel alanı kullanır. Hedef takibi veya maske varken bu özel yerel yol kapalıdır.
+- Küçük seçili bölgelerde karanlık ve düşük kontrastlı dikdörtgen plaka adayları aranabilir; bu yalnız geometrik adaydır, OCR veya kimlik doğrulaması değildir.
+- Yeni piksel boyutu yeni bilgi garantisi değildir. Kareler farklı alt piksel konumları sağlamıyorsa yalnız büyütme uygulanabilir. Çok küçük/bulanık kaynakta hiçbir filtre mevcut olmayan karakterleri güvenilir şekilde geri getiremez.
+- Testler: gerçek I420 tamponuyla kare sıralama, 84×66 küçük alan adayı, 1280×720 kaynakta 84×66 alanın 168×132 işlenmiş ve 336×132 karşılaştırmalı MP4 çıktısı, zamanlamaların ve orijinal kaynağın korunması. Sentetik örnekler üzerinde doğrulanmıştır; gerçek kamera kaydı ve fiziksel Android cihazı ile ayrıca sınanmalıdır.
 
 ## 4.3.0 Nihai yerel video inceleme
 - Üst sıra: Dosya Seç (lila), Oynat (yeşil), Kaydet (kırmızı). Web bağlantısı ve web oynatıcı ekranları kaldırıldı; INTERNET izni yoktur. Android dosya seçici üzerinden telefon / yetkili belge sağlayıcılarından (örneğin Drive) dosya seçilebilir; uygulama içindeki kare işleme ve filtreleme yereldir.

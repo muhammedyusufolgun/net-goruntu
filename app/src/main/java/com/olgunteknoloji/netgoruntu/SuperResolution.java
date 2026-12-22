@@ -13,9 +13,22 @@ import java.util.List;
  * retained. Chroma is only resampled from the center. No recognition model.
  */
 final class SuperResolution {
-    static final int FLAG=1<<21, MAX_SOURCE_PIXELS=500_000;
+    static final int FLAG=1<<21, LOCAL=1<<30, MAX_SOURCE_PIXELS=500_000;
+    static final int LOCAL_PADDING=80,LOCAL_MAX_ROI=120_000;
     static final String MODEL="bounded_multiframe_backprojection_2x_v1";
     static boolean supported(int w,int h){return w>=16&&h>=16&&w%2==0&&h%2==0&&(long)w*h<=MAX_SOURCE_PIXELS;}
+    /** Even I420 crop retaining a bounded native-pixel context for registration.
+     * Local reconstruction is used for fixed selected areas only. */
+    static TemporalFusion.Area localPatch(int w,int h,TemporalFusion.Area roi){
+        if(roi==null||w<16||h<16||(roi.l|roi.t|roi.r|roi.b)%2!=0||roi.l<0||roi.t<0||roi.r>w||roi.b>h)return null;
+        int rw=roi.r-roi.l,rh=roi.b-roi.t;
+        if(rw<4||rh<4||(long)rw*rh>LOCAL_MAX_ROI)return null;
+        for(int pad=LOCAL_PADDING;pad>=8;pad-=8){
+            int l=Math.max(0,roi.l-pad),t=Math.max(0,roi.t-pad),r=Math.min(w&~1,roi.r+pad),b=Math.min(h&~1,roi.b+pad);
+            if(supported(r-l,b-t))return new TemporalFusion.Area(l,t,r,b);
+        }
+        return null;
+    }
     static int clamp(int v,int lo,int hi){return Math.max(lo,Math.min(hi,v));}
     static float clamp(float v,float lo,float hi){return Math.max(lo,Math.min(hi,v));}
     static float get(byte[] src,int off,int w,int h,double x,double y){

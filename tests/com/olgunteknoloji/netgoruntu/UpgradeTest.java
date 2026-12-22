@@ -34,6 +34,13 @@ public final class UpgradeTest {
         double overlap=intersection/((r-l)*(b-t)+(c.r-c.l)*(c.b-c.t)-intersection);
         require(overlap>.45,"synthetic candidate IoU="+overlap+" bounds "+c.l+","+c.t+","+c.r+","+c.b);
         require(SourceAnalysis.measure(scene,w,h,l,t,r,b).edge>SourceAnalysis.measure(new byte[w*h],w,h,l,t,r,b).edge,"native edge metric");
+        int sw=84,sh=66;byte[] dark=new byte[sw*sh];Arrays.fill(dark,(byte)35);
+        for(int y=34;y<40;y++)for(int x=28;x<53;x++){boolean stroke=(x-28)%4==2&&y>=35&&y<39;dark[y*sw+x]=(byte)(stroke?48:105);}
+        SourceAnalysis.Candidate tiny=SourceAnalysis.propose(dark,sw,sh,false);
+        require(tiny!=null&&tiny.l<53&&tiny.r>28&&tiny.t<40&&tiny.b>34,"small dim text candidate absent");
+        require(SourceAnalysis.propose(new byte[sw*sh],sw,sh,false)==null,"small flat area false positive");
+        System.out.println("PASS low-light 84x66 selected region candidate (synthetic).");
         System.out.println("PASS window cycle, diagonal model, validated four corners, source-only candidate (synthetic IoU "+overlap+"), native quality indicators.");
     }
 }
+

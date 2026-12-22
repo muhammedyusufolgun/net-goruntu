@@ -35,6 +35,12 @@ public final class FrameRankingTest {
         Arrays.fill(enclosing,0,4*(W+8),(byte)255);
         require(FrameRanking.measure(enclosing,W+8,H+8,4,4,W+4,H+4).score==region.score,"outside changed");
         require(FrameRanking.measure(sharp,W,H,0,0,2,2)==null,"tiny ROI");
+        byte[] packed=new byte[TemporalFusion.size(W,H)];System.arraycopy(sharp,0,packed,0,sharp.length);
+        Arrays.fill(packed,W*H,packed.length,(byte)128);
+        require(q(packed)!=null&&q(packed).score==q(sharp).score&&q(packed).fingerprint==q(sharp).fingerprint,"decoded I420 must score only luma");
+        FrameRanking actual=new FrameRanking(0);actual.offer(0,packed,W,H,0,0,W,H);
+        require(actual.top().size()==1,"actual decoded frame must reach candidate list");
+        require(q(Arrays.copyOf(packed,packed.length-1))==null,"invalid frame payload");
         FrameRanking rank=new FrameRanking(20);
         rank.offer(0,blurry,W,H,0,0,W,H);
         rank.offer(10,sharp,W,H,0,0,W,H);
@@ -50,3 +56,4 @@ public final class FrameRankingTest {
         System.out.printf(Locale.ROOT,"PASS source ranking: coherent detail %.2f, blur %.2f, random noise %.2f; crop isolation, duplicate suppression and bounded candidate storage.%n",q(sharp).score,q(blurry).score,q(noise).score);
     }
 }
+

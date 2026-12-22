@@ -177,8 +177,34 @@ public final class RestorationTest {
         require(stopped,"unsafe memory budget allowed");
         System.out.println("PASS exact frame cache, disk budget and adaptive heap window.");
     }
+    static void localVideo(File dir,File ffmpeg,File ffprobe)throws Exception{
+        int w=1280,h=720,n=4,x=500,y=300,cw=84,ch=66;
+        TemporalFusion.Area roi=new TemporalFusion.Area(x,y,x+cw,y+ch),patch=SuperResolution.localPatch(w,h,roi);
+        require(!SuperResolution.supported(w,h)&&patch!=null&&SuperResolution.supported(patch.r-patch.l,patch.b-patch.t),"high-res local geometry missing");
+        byte[] data=new byte[TemporalFusion.size(w,h)];Arrays.fill(data,0,w*h,(byte)68);Arrays.fill(data,w*h,data.length,(byte)128);
+        for(int j=y-12;j<y+ch+12;j++)for(int i=x-12;i<x+cw+12;i++)data[j*w+i]=(byte)(115+Math.round(40*Math.sin(i*.35)+22*Math.cos(j*.28)));
+        File src=new File(dir,"local-source.mkv"),idx=new File(dir,"local-index.bin"),diag=new File(dir,"local.log");
+        try(OutputStream out=new BufferedOutputStream(new FileOutputStream(src))){TemporalMatroska mux=new TemporalMatroska(out,w,h,1,10);for(int i=0;i<n;i++)mux.frame(i*1000L,data);}
+        try(DataOutputStream out=new DataOutputStream(new FileOutputStream(idx))){for(int i=0;i<n;i++){out.writeDouble(i*.1);out.writeDouble(i*.1);out.writeLong(-1);out.writeBoolean(true);out.writeChar('I');out.writeInt(i);}}
+        byte[] before=Files.readAllBytes(src.toPath());
+        FfEngine e=new FfEngine(ffmpeg,ffprobe);e.begin();FfEngine.Meta m=new FfEngine.Meta();m.fps=10;m.start=0;m.width=w;m.height=h;m.container="matroska";
+        Recipe r=new Recipe(0,0,0,75,0,false,false,false,0,new RectF(x/(float)w,y/(float)h,(x+cw)/(float)w,(y+ch)/(float)h),Collections.emptyList(),0,n-1,false,1,TemporalFusion.FLAG|SuperResolution.FLAG|SuperResolution.LOCAL|Restoration.WIENER|DetailMode.DETAIL|DetailMode.HORIZONTAL|DetailMode.BLUR3).alignCrop(w,h);
+        require(r.localSuperEnabled()&&r.processingStream().crop==null&&!r.reference().localSuperEnabled(),"local crop was applied twice or reference enhanced");
+        File raw=new File(dir,"local.yuv");String summary=e.temporalFrame(src,m,r,1,n,w,h,raw,diag);
+        require(raw.length()==TemporalFusion.size(cw*2,ch*2)&&summary.contains("2× yerel alan"),"local preview size/result mismatch "+summary);
+        require(summary.contains("yalnız büyütme"),"identical observations must not claim genuine SR");
+        e.temporalPreview(raw,cw*2,ch*2,r.processingStream().graph(false,false,false),new File(dir,"local.png"),diag);
+        for(boolean compare:new boolean[]{false,true}){
+            String name="local"+(compare?"-compare":"");File log=new File(dir,name+".tsv");
+            e.temporalTranscode(src,m,r,false,compare,w,h,idx,new File(dir,name+".mp4"),diag,log,(f,l)->{});
+            require(Files.readAllLines(log.toPath()).size()==n+1,"local frame audit missing");
+        }
+        require(Arrays.equals(before,Files.readAllBytes(src.toPath())),"local source changed");
+        System.out.println("PASS 1280×720 source / 84×66 selected region / 168×132 processed and comparison / original unchanged.");
+    }
     public static void main(String[] args)throws Exception{
         restoration();
-        if(args.length==3){video(new File(args[0]),new File(args[1]),new File(args[2]));largeVideo(new File(args[0]),new File(args[1]),new File(args[2]));performance(new File(args[0]),new File(args[1]),new File(args[2]));}
+        if(args.length==3){video(new File(args[0]),new File(args[1]),new File(args[2]));largeVideo(new File(args[0]),new File(args[1]),new File(args[2]));performance(new File(args[0]),new File(args[1]),new File(args[2]));localVideo(new File(args[0]),new File(args[1]),new File(args[2]));}
     }
 }
+
