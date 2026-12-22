@@ -65,16 +65,28 @@ jobs:
           ! grep -qE 'PagePreviewActivity|YoutubePreviewActivity' app/src/main/AndroidManifest.xml
           ! grep -qE 'pickLink|importLink|LinkSource' app/src/main/java/com/olgunteknoloji/netgoruntu/MainActivity.java
           for f in LinkSource YoutubeLink PagePreviewActivity YoutubePreviewActivity; do test ! -e "app/src/main/java/com/olgunteknoloji/netgoruntu/$f.java"; done
-      - name: Host video processing smoke test
+      - name: Install host FFmpeg
+        timeout-minutes: 3
         run: |
           if ! command -v ffmpeg >/dev/null; then sudo apt-get update && sudo apt-get install -y ffmpeg; fi
+      - name: Host codec and frame timing tests
+        timeout-minutes: 4
+        run: |
           tests/host-smoke.sh
           tests/compare-recipe.sh
           tests/text-plate.sh
           tests/timing.sh
+      - name: Multi-frame reconstruction and plate ranking tests
+        timeout-minutes: 4
+        run: |
           tests/temporal.sh
           tests/upgrade.sh
-          tests/restoration.sh
+      - name: Restoration and local 2x export tests
+        timeout-minutes: 5
+        run: tests/restoration.sh
+      - name: GPU, session and receipt regression
+        timeout-minutes: 4
+        run: |
           tests/gpu.sh
           python3 tests/test_verify_receipt.py
           tests/session.sh
