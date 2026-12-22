@@ -37,12 +37,12 @@ public final class YoutubePreviewActivity extends Activity {
         TextView heading=message("YouTube • Çevrimiçi Önizleme",18,Color.WHITE);heading.setGravity(Gravity.CENTER);heading.setBackgroundColor(0xff12233c);heading.setPadding(dp(8),dp(10),dp(8),dp(10));layout.addView(heading,new LinearLayout.LayoutParams(-1,-2));
         FrameLayout panel=new FrameLayout(this);panel.setBackgroundColor(Color.BLACK);panel.setMinimumHeight(dp(200));layout.addView(panel,new LinearLayout.LayoutParams(-1,0,1));
         status=message("Oynatıcı hazırlanıyor…",13,0xff334155);status.setPadding(dp(12),dp(8),dp(12),0);layout.addView(status,new LinearLayout.LayoutParams(-1,-2));
-        TextView note=message("Kare analizi ve MP4 kaydı için düzenleme yetkiniz olan video dosyasını seçin. Bu çevrimiçi görüntü adli kaynak olarak içe aktarılmaz.",12,0xff475569);note.setPadding(dp(12),dp(5),dp(12),dp(3));layout.addView(note,new LinearLayout.LayoutParams(-1,-2));
+        TextView note=message("Bu oynatıcı yalnız izleme içindir. Netlik, plaka ve MP4 kaydı için yetkili kaynak dosyasını seçin. Kendi yüklemenizse YouTube Studio’da İndir seçeneğini kullanın.",12,0xff475569);note.setPadding(dp(12),dp(5),dp(12),dp(3));layout.addView(note,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout buttons=new LinearLayout(this);buttons.setPadding(dp(5),0,dp(5),dp(4));
         Button external=action("YouTube’da aç",0xff0369a1,this::openExternal);
-        Button file=action("Dosya Seç",0xff7652ac,()->{setResult(RESULT_OK);finish();});
+        Button file=action("Dosyayla incele",0xff7652ac,()->{setResult(RESULT_OK);finish();});
         Button back=action("Kapat",0xff475569,this::finish);
-        for(Button b:new Button[]{external,file,back}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(48),b==external?1.35f:1f);buttons.addView(b,lp);}
+        for(Button b:new Button[]{external,file,back}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(48),b==file?1.55f:b==external?1.25f:0.8f);buttons.addView(b,lp);}
         layout.addView(buttons,new LinearLayout.LayoutParams(-1,-2));
         try{
             web=new WebView(this);panel.addView(web,new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));

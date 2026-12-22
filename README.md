@@ -1,6 +1,13 @@
-# Net Görüntü – Video Çözümleyici 4.1.0
+# Net Görüntü – Video Çözümleyici 4.2.0
 
-Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır. İnternet izni yalnız kullanıcı tarafından başlatılan Link edinimi ve YouTube çevrimiçi önizlemesinde kullanılır.
+Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır. İnternet izni yalnız kullanıcı tarafından başlatılan Link edinimi ve YouTube / web sayfası çevrimiçi önizlemesinde kullanılır.
+
+## 4.2.0 Web video bağlantıları ve kare incelemesine geçiş
+- Açık HTML video/source, video veri öznitelikleri, JSON-LD VideoObject ve Next.js uygulama JSON'undaki açık video dosyası alanları; sıkıştırılmış HTML (gzip) desteği ve 4 MiB ayrıştırma sınırı. En fazla üç sayfa adımı. Çalıştırılabilir betiklerin içeriği taranmaz.
+- Statik edinim başarısız olduğunda **Sayfayı aç → Video bul → İncele**: kullanıcı sayfayı WebView içinde açar; görünür video öğeleri ve açık video dosyası bağlantıları seçilebilir. URL'nin doğrudan desteklenen bir video olması gerekir. Tarayıcı oturum bilgileri ve çerezler bağımsız indiriciye aktarılmaz; DRM, HLS/DASH, blob, özel ağ ve YouTube dağıtım URL'leri içe aktarılmaz.
+- Dosyanın eksiksiz yerel kopyası ve hash hesabı, codec analizi ve kare dizini tamamlandıktan sonra bağlantıdan alınan kayıt doğrudan işlenmiş kare ekranında açılır. Kullanıcı Oynat veya filtre kontrollerini seçebilir. Önceki inceleme başarısız edinimde korunur.
+- YouTube resmi önizlemesinde Dosyayla incele düğmesi yetkili kaynak dosyasını seçtirir ve işlenmiş kare ekranına geçer. Çevrimiçi YouTube oynatıcısının akışı dönüştürülmez. Kendi yüklemeleri için YouTube Studio'nun İndir işlevi kullanılabilir.
+- Oynatılabilen her sayfa indirilebilir video dosyası sunmaz. Özellikle yalnız HLS/DASH, oturum, DRM veya harici iframe ile erişilen kaynaklarda yayıncının izinli dosyası gerekir. Video sayfasının canlı içeriği değişebilir; siteye özel destek garantisi verilmez.
 
 ## 4.1.0 YouTube Shorts ve oynatıcı sayfası ayrımı
 - Link alanı YouTube Shorts, watch, youtu.be, embed ve live video sayfalarındaki 11 karakterlik video kimliğini tanır. Paylaşım sorgu parametreleri video kimliğini değiştirmez. Örnek: Shorts bağlantısında gerçek video kimliği korunur ve paylaşım sorgusu kaldırılarak resmi embed adresine dönüştürülür.

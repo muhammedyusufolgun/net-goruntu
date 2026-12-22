@@ -57,7 +57,18 @@ public final class LinkSourceTest {
                 require(r.page,"page response");candidates=LinkSource.candidates(r.url,r.pageText());
             }
             require(candidates.size()==2&&candidates.get(0).getQuery().equals("x=1&y=2")&&candidates.get(1).getPath().equals("/second.mp4"),"ordered media links / escaped params / script excluded");
-            try(LinkSource.Session session=new LinkSource.Session(()->{},transport,host);LinkSource.Response r=session.open(candidates.get(0))){
+            List<URL> declared=LinkSource.candidates(LinkSource.address("https://example.test/article?reels=1"),
+                "<html><script type='application/ld+json'>{\"@type\":\"VideoObject\",\"contentUrl\":\"https:\\/\\/example.test\\/media.mp4?x=1\\u0026y=2\"}</script>"+
+                "<script id='__NEXT_DATA__' type='application/json'>{\"props\":{\"pageProps\":{\"videoUrl\":\"/second.mp4\"}}}</script>"+
+                "<div data-video-url='/third.mp4'></div><script>var o={\"videoUrl\":\"https://example.test/evil.mp4\"}</script>"+
+                "<script type='application/ld+json'>{\"videoUrl\":\"https://fake.googlevideo.com/file.mp4\",\"downloadUrl\":\"/stream.m3u8\"}</script></html>");
+            require(declared.size()==3,"declared metadata, lazy video attributes and filtering: "+declared);
+            require(declared.stream().anyMatch(u->"x=1&y=2".equals(u.getQuery())),"JSON escaped URL");
+            require(declared.stream().anyMatch(u->u.getPath().equals("/second.mp4")),"Next JSON direct video");
+            require(declared.stream().anyMatch(u->u.getPath().equals("/third.mp4")),"lazy media attribute");
+            require(LinkSource.directCandidate(LinkSource.address("https://example.test/clip.mp4?source=public")),"direct page media");
+            require(!LinkSource.directCandidate(LinkSource.address("https://example.test/clip.m3u8"))&&!LinkSource.directCandidate(LinkSource.address("https://r1.googlevideo.com/clip.mp4"))&&!LinkSource.directCandidate(LinkSource.address("https://youtube.com/shorts/AbCdeFGhI-1")),"protected delivery or playlist excluded");
+            try(LinkSource.Session session=new LinkSource.Session(()->{},transport,host);LinkSource.Response r=session.open(declared.stream().filter(u->u.getPath().equals("/media.mp4")).findFirst().get())){
                 require(!r.page&&r.size==video.length,"whole video size");
                 byte[] fetched=r.stream.readAllBytes();
                 require(Arrays.equals(MessageDigest.getInstance("SHA-256").digest(video),MessageDigest.getInstance("SHA-256").digest(fetched)),"download byte equality");

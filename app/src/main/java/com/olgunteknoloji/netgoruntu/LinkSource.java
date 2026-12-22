@@ -9,7 +9,7 @@ import java.util.regex.*;
 /** Explicit, bounded HTTPS acquisition. Never executes page code or downloads playlists.
  * The video engine only receives a complete, local, hashed copy. */
 final class LinkSource {
-    static final long MAX_VIDEO=2L*1024*1024*1024, MAX_PAGE=2L*1024*1024;
+    static final long MAX_VIDEO=2L*1024*1024*1024, MAX_PAGE=4L*1024*1024;
     static final int MAX_CHOICES=24;
     static final class PlayerPage extends IOException {final URL url;PlayerPage(URL url){super("YouTube oynatıcı bağlantısı.");this.url=url;}}
     interface Check {void check()throws IOException;}
@@ -53,18 +53,22 @@ final class LinkSource {
                 try{
                     c.setInstanceFollowRedirects(false);c.setRequestMethod("GET");c.setConnectTimeout(12000);c.setReadTimeout(15000);
                     c.setUseCaches(false);c.setRequestProperty("Accept-Encoding","identity");c.setRequestProperty("Accept","video/*,application/octet-stream,text/html,application/xhtml+xml;q=0.9,*/*;q=0.5");
-                    c.setRequestProperty("User-Agent","Net-Goruntu/4.1");verify();
+                    c.setRequestProperty("User-Agent","Net-Goruntu/4.2");verify();
                     int code=c.getResponseCode();verify();
                     if(code==301||code==302||code==303||code==307||code==308){
                         String location=c.getHeaderField("Location");if(location==null||location.isEmpty())throw new IOException("Sunucu geçersiz yönlendirme gönderdi.");
                         current=address(new URL(current,location).toExternalForm());end(c);continue;
                     }
                     if(code!=200)throw new IOException("Sunucu videoyu vermedi (HTTP "+code+"). Giriş veya izin gerekebilir.");
-                    String encoding=c.getContentEncoding();if(encoding!=null&&!encoding.equalsIgnoreCase("identity"))throw new IOException("Sunucu sıkıştırılmış aktarım gönderdi; doğrudan video dosyası gerekli.");
-                    long size=c.getContentLengthLong();
+                    String encoding=c.getContentEncoding();
                     String type=mime(c.getContentType());
+                    boolean compressed=encoding!=null&&!encoding.equalsIgnoreCase("identity");
+                    boolean gzipPage=compressed&&encoding.equalsIgnoreCase("gzip")&&(type.equals("text/html")||type.equals("application/xhtml+xml"));
+                    if(compressed&&!gzipPage)throw new IOException("Sunucu sıkıştırılmış medya aktarımı gönderdi; doğrudan video dosyası gerekli.");
+                    long size=gzipPage?-1:c.getContentLengthLong();
                     if(size>MAX_VIDEO)throw new IOException("Video bağlantısı 2 GiB indirme sınırını aşıyor.");
-                    PushbackInputStream in=new PushbackInputStream(new BufferedInputStream(c.getInputStream(),65536),1024);
+                    InputStream body=c.getInputStream();if(gzipPage)body=new java.util.zip.GZIPInputStream(body);
+                    PushbackInputStream in=new PushbackInputStream(new BufferedInputStream(body,65536),1024);
                     byte[] prefix=new byte[1024];int count=0;
                     while(count<prefix.length){verify();int n=in.read(prefix,count,prefix.length-count);if(n<0)break;if(n==0)break;count+=n;}
                     if(count>0)in.unread(prefix,0,count);else throw new IOException("Sunucu boş içerik gönderdi.");
@@ -72,7 +76,7 @@ final class LinkSource {
                     if(playlist(current,type,begin))throw new IOException("Canlı yayın, HLS/DASH veya oynatma listesi desteklenmiyor; indirilebilir bir video dosyası seçin.");
                     boolean page=type.equals("text/html")||type.equals("application/xhtml+xml")||begin.startsWith("<!doctype html")||begin.startsWith("<html")||begin.startsWith("<head")||begin.startsWith("<video")||begin.startsWith("<body");
                     if(!page&&!isMedia(current,type))throw new IOException("Bu bağlantı indirilebilir bir video veya desteklenen HTML sayfası değil.");
-                    if(page&&size>MAX_PAGE)throw new IOException("Video sayfası 2 MiB tarama sınırını aşıyor.");
+                    if(page&&size>MAX_PAGE)throw new IOException("Video sayfası 4 MiB tarama sınırını aşıyor.");
                     return new Response(this,c,current,in,size,type,page);
                 }catch(IOException|RuntimeException e){end(c);verify();if(e instanceof SocketTimeoutException)throw new IOException("Bağlantı zaman aşımına uğradı.");if(e instanceof javax.net.ssl.SSLException)throw new IOException("HTTPS sertifikası veya güvenli bağlantı doğrulanamadı.");if(e instanceof IOException){String m=e.getMessage();if(m!=null&&(m.startsWith("Sunucu")||m.startsWith("Bu bağlantı")||m.startsWith("Video")||m.startsWith("Canlı")||m.startsWith("Geçerli")||m.startsWith("Yerel")))throw (IOException)e;}throw new IOException("Video adresine erişilemedi; bağlantıyı ve internet erişimini kontrol edin.");}
             }
@@ -88,7 +92,7 @@ final class LinkSource {
         String pageText()throws IOException{
             if(!page)throw new IOException("HTML sayfası değil.");
             ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] b=new byte[16384];int n;
-            while((n=stream.read(b))!=-1){session.verify();if(out.size()+(long)n>MAX_PAGE)throw new IOException("Video sayfası 2 MiB tarama sınırını aşıyor.");out.write(b,0,n);}
+            while((n=stream.read(b))!=-1){session.verify();if(out.size()+(long)n>MAX_PAGE)throw new IOException("Video sayfası 4 MiB tarama sınırını aşıyor.");out.write(b,0,n);}
             if(size>=0&&out.size()!=size)throw new IOException("Sayfa aktarımı tamamlanamadı.");
             return new String(out.toByteArray(),StandardCharsets.UTF_8);
         }
@@ -114,7 +118,7 @@ final class LinkSource {
         return s;
     }
     static String origin(URL u){return u.getProtocol()+"://"+u.getHost()+(u.getPort()<0?"":":"+u.getPort());}
-    static final Pattern TAG=Pattern.compile("(?is)<(/?)(video|source|meta|a|base|link|iframe)\\b([^>]{0,4096})>");
+    static final Pattern TAG=Pattern.compile("(?is)<(/?)(video|source|meta|a|base|link|iframe|div|section|article|button)\\b([^>]{0,4096})>");
     static final Pattern ATTR=Pattern.compile("(?is)([a-z_:][-a-z0-9_:.]*)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
     static final Pattern ENTITY=Pattern.compile("&(?:amp|quot|apos|lt|gt|#(?:[0-9]{1,7}|x[0-9a-fA-F]{1,6}));");
     static String entities(String s){
@@ -130,9 +134,29 @@ final class LinkSource {
         while(m.find()){String v=m.group(2)!=null?m.group(2):m.group(3)!=null?m.group(3):m.group(4);a.putIfAbsent(m.group(1).toLowerCase(Locale.ROOT),entities(v));}return a;
     }
     static URL resolve(URL base,String v){if(v==null||v.trim().isEmpty())return null;try{return address(new URL(base,v.trim()).toExternalForm());}catch(IOException|RuntimeException e){return null;}}
+    private static final Pattern JSON_SCRIPT=Pattern.compile("(?is)<script\\b([^>]{0,2048})>(.*?)</script\\s*>");
+    private static int stringEnd(String json,int start){for(int i=start+1;i<json.length();i++){char c=json.charAt(i);if(c=='\\')i++;else if(c=='"')return i;}return -1;}
+    static String jsonString(String encoded){
+        StringBuilder out=new StringBuilder();try{
+            for(int i=0;i<encoded.length();i++){char c=encoded.charAt(i);if(c!='\\'){out.append(c);continue;}
+                c=encoded.charAt(++i);switch(c){case '"':case '\\':case '/':out.append(c);break;
+                    case 'u':out.append((char)Integer.parseInt(encoded.substring(i+1,i+5),16));i+=4;break;
+                    default:return null;}}
+            return out.toString();
+        }catch(RuntimeException e){return null;}
+    }
+    static void addCandidate(URL page,URL base,String raw,LinkedHashMap<String,URL> result,boolean directOnly){
+        if(result.size()>=MAX_CHOICES)return;
+        URL u=resolve(base,raw);if(u==null||YoutubeLink.isDelivery(u)||playlist(u,"","")||u.toExternalForm().equals(page.toExternalForm()))return;
+        String id=YoutubeLink.videoId(u);if(YoutubeLink.isYoutube(u)&&id==null)return;
+        if(directOnly&&id==null&&!mediaPath(u))return;
+        result.putIfAbsent(id==null?u.toExternalForm():"youtube:"+id,u);
+    }
+    static boolean directCandidate(URL u){return u!=null&&!YoutubeLink.isDelivery(u)&&!YoutubeLink.isYoutube(u)&&mediaPath(u)&&!playlist(u,"","");}
     static List<URL> candidates(URL page,String html){
-        // Never execute page code. YouTube iframe URLs are recognized only as online-player candidates.
-        String clean=html.replaceAll("(?is)<!--.*?(?:-->|$)","").replaceAll("(?is)<(?:script|style)\\b[^>]*>.*?(?:</(?:script|style)\\s*>|$)","");
+        // Read only public declared media metadata; arbitrary executable scripts are never evaluated.
+        String uncommented=html.replaceAll("(?is)<!--.*?(?:-->|$)","");
+        String clean=uncommented.replaceAll("(?is)<(?:script|style)\\b[^>]*>.*?(?:</(?:script|style)\\s*>|$)","");
         Matcher m=TAG.matcher(clean);URL base=page;
         while(m.find())if(m.group(1).isEmpty()&&m.group(2).equalsIgnoreCase("base")){URL u=resolve(page,attrs(m.group(3)).get("href"));if(u!=null)base=u;break;}
         m.reset();LinkedHashMap<String,URL> result=new LinkedHashMap<>();boolean video=false;
@@ -140,14 +164,39 @@ final class LinkSource {
             String tag=m.group(2).toLowerCase(Locale.ROOT);boolean closing=!m.group(1).isEmpty();Map<String,String> a=attrs(m.group(3));String source=null;
             if(tag.equals("video")){video=!closing;if(video)source=a.containsKey("src")?a.get("src"):a.get("data-src");}
             else if(!closing&&tag.equals("source")&&(video||mime(a.get("type")).startsWith("video/")))source=a.containsKey("src")?a.get("src"):a.get("data-src");
-            else if(!closing&&tag.equals("iframe")){URL u=resolve(base,a.get("src"));if(u!=null&&YoutubeLink.videoId(u)!=null)source=a.get("src");}
+            else if(!closing&&tag.equals("iframe")){URL u=resolve(base,a.get("src"));if(u!=null&&(YoutubeLink.videoId(u)!=null||mediaPath(u)))source=a.get("src");}
             else if(!closing&&tag.equals("meta")){
                 String key=a.get("property");if(key==null)key=a.get("name");
                 if("contentUrl".equalsIgnoreCase(a.get("itemprop")))source=a.get("content");
                 else if(key!=null&&Arrays.asList("og:video","og:video:url","og:video:secure_url","twitter:player:stream").contains(key.toLowerCase(Locale.ROOT)))source=a.get("content");
             }else if(!closing&&tag.equals("link")&&"contentUrl".equalsIgnoreCase(a.get("itemprop")))source=a.get("href");
-            else if(!closing&&tag.equals("a")){URL u=resolve(base,a.get("href"));if(u!=null&&(mediaPath(u)||YoutubeLink.videoId(u)!=null))source=a.get("href");}
-            URL u=resolve(base,source);if(u!=null&&!YoutubeLink.isDelivery(u)&&!playlist(u,"","")&&!u.toExternalForm().equals(page.toExternalForm())){String id=YoutubeLink.videoId(u);if(YoutubeLink.isYoutube(u)&&id==null)continue;result.putIfAbsent(id==null?u.toExternalForm():"youtube:"+id,u);}
+            else if(!closing&&tag.equals("a")){URL u=resolve(base,a.get("href"));if(u!=null&&(mediaPath(u)||YoutubeLink.videoId(u)!=null||mime(a.get("type")).startsWith("video/")))source=a.get("href");}
+            addCandidate(page,base,source,result,false);
+            if(!closing)for(String key:new String[]{"data-video-url","data-video-src","data-mp4","data-video"})addCandidate(page,base,a.get(key),result,true);
+        }
+        Matcher scripts=JSON_SCRIPT.matcher(uncommented);
+        while(scripts.find()&&result.size()<MAX_CHOICES){
+            Map<String,String> a=attrs(scripts.group(1));String type=mime(a.get("type")),id=a.get("id");
+            boolean schema=type.equals("application/ld+json");
+            if(!schema&&!(type.equals("application/json")&&"__NEXT_DATA__".equals(id)))continue;
+            String json=scripts.group(2).trim();
+            if(!(json.startsWith("{")||json.startsWith("[")))continue;
+            // Walk complete string tokens rather than repeating a nested regular expression
+            // on untrusted long values. Only declared URL keys are accepted.
+            boolean videoObject=schema&&Pattern.compile("\"@type\"\\s*:\\s*(?:\\[\\s*)?\"(?:https?://schema\\.org/)?VideoObject\"").matcher(json).find();
+            for(int i=0;i<json.length()&&result.size()<MAX_CHOICES;i++){
+                if(json.charAt(i)!='"')continue;
+                int end=stringEnd(json,i);if(end<0)break;
+                String key=end-i<=40?jsonString(json.substring(i+1,end)):null;i=end;
+                if(key==null)continue;key=key.toLowerCase(Locale.ROOT);
+                if(!Arrays.asList("contenturl","embedurl","videourl","video_url","videosrc","video_src","mp4url","mp4_url","downloadurl","download_url").contains(key))continue;
+                int colon=end+1;while(colon<json.length()&&Character.isWhitespace(json.charAt(colon)))colon++;
+                if(colon>=json.length()||json.charAt(colon++)!=':')continue;
+                while(colon<json.length()&&Character.isWhitespace(json.charAt(colon)))colon++;
+                if(colon>=json.length()||json.charAt(colon)!='"')continue;
+                int stop=stringEnd(json,colon);if(stop<0)break;i=stop;
+                if(stop-colon<=4096)addCandidate(page,base,jsonString(json.substring(colon+1,stop)),result,!videoObject||!key.equals("contenturl"));
+            }
         }
         return new ArrayList<>(result.values());
     }

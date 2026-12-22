@@ -21,7 +21,7 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public final class MainActivity extends Activity {
-    static final int YOUTUBE_PREVIEW=44;
+    static final int YOUTUBE_PREVIEW=44, PAGE_PREVIEW=45;
     static final int OPEN=41,SAVE=42,SAVE_RECEIPT=43;
     static final int DARK=0xff0f2541,BLUE=0xff0284c7,INK=0xff24364a,MUTED=0xff64748b,BG=0xfff8fafc,BORDER=0xffdbe3ed,GREEN=0xffdcfce7,RED=0xffdc2626;
     final ExecutorService work=Executors.newSingleThreadExecutor();final Handler ui=new Handler(Looper.getMainLooper());
@@ -399,18 +399,30 @@ public final class MainActivity extends Activity {
     }
     void finish(String label){busy=false;progress.setIndeterminate(false);progress.setProgress(100);percent.setText("100%");progressLabel.setText(label);controls();}
     void fail(Exception e){playRequested=false;busy=false;progress.setIndeterminate(false);progress.setProgress(0);percent.setText("");progressLabel.setText("İşlem tamamlanamadı");controls();state.setText(e.getMessage()==null?"İşlem hatası":e.getMessage());if(!destroyed)new AlertDialog.Builder(this).setTitle("İşlem tamamlanamadı").setMessage(e.getMessage()==null?e.toString():e.getMessage()).setPositiveButton("Tamam",null).show();}
-    void pick(){if(busy)return;Intent in=new Intent(Intent.ACTION_OPEN_DOCUMENT);in.setType("*/*");in.addCategory(Intent.CATEGORY_OPENABLE);in.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivityForResult(in,OPEN);}
+    boolean pickForAnalysis=false;
+    void pick(){pick(false);}
+    void pick(boolean analysis){if(busy)return;pickForAnalysis=analysis;Intent in=new Intent(Intent.ACTION_OPEN_DOCUMENT);in.setType("*/*");in.addCategory(Intent.CATEGORY_OPENABLE);in.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivityForResult(in,OPEN);}
     @Override protected void onActivityResult(int req,int code,Intent data){
         super.onActivityResult(req,code,data);
-        if(req==YOUTUBE_PREVIEW){if(code==RESULT_OK)pick();else if(loaded)requestPreview(false,false);return;}
-        if(code!=RESULT_OK||data==null||data.getData()==null){if(req==SAVE){pendingSave=null;pendingSaveDetails=null;}if(req==SAVE_RECEIPT)pendingReceipt=null;return;}
-        if(req==OPEN)load(data.getData());else if(req==SAVE&&pendingSave!=null){File file=pendingSave;JSONObject details=pendingSaveDetails;pendingSave=null;pendingSaveDetails=null;savePrepared(data.getData(),file,details);}else if(req==SAVE_RECEIPT&&pendingReceipt!=null){File file=pendingReceipt;pendingReceipt=null;saveReceiptTo(data.getData(),file);}
+        if(req==YOUTUBE_PREVIEW){if(code==RESULT_OK)pick(true);else if(loaded)requestPreview(false,false);return;}
+        if(req==PAGE_PREVIEW){
+            if(code==RESULT_OK&&data!=null){
+                if(data.getBooleanExtra(PagePreviewActivity.EXTRA_PICK,false)){pick(true);return;}
+                try{URL entered=LinkSource.address(data.getStringExtra(PagePreviewActivity.EXTRA_ENTERED));URL selected=LinkSource.address(data.getStringExtra(PagePreviewActivity.EXTRA_MEDIA));
+                    if(!LinkSource.directCandidate(selected))throw new IOException("Doğrudan video dosyası gerekli.");
+                    importLink(entered,selected,true,3);return;
+                }catch(IOException|RuntimeException e){Toast.makeText(this,"Video bağlantısı doğrulanamadı.",Toast.LENGTH_LONG).show();}
+            }
+            if(loaded)requestPreview(false,false);return;
+        }
+        if(code!=RESULT_OK||data==null||data.getData()==null){if(req==OPEN)pickForAnalysis=false;if(req==SAVE){pendingSave=null;pendingSaveDetails=null;}if(req==SAVE_RECEIPT)pendingReceipt=null;return;}
+        if(req==OPEN){boolean analysis=pickForAnalysis;pickForAnalysis=false;load(data.getData(),analysis);}else if(req==SAVE&&pendingSave!=null){File file=pendingSave;JSONObject details=pendingSaveDetails;pendingSave=null;pendingSaveDetails=null;savePrepared(data.getData(),file,details);}else if(req==SAVE_RECEIPT&&pendingReceipt!=null){File file=pendingReceipt;pendingReceipt=null;saveReceiptTo(data.getData(),file);}
     }
     void pickLink(){
         if(busy)return;
         LinearLayout body=column();body.setPadding(dp(22),dp(6),dp(22),dp(2));
         EditText input=new EditText(this);input.setHint("https://…");input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);input.setSingleLine(true);input.setSelectAllOnFocus(true);
-        add(body,input,-2);add(body,text("Doğrudan HTTPS video dosyası veya YouTube bağlantısı. YouTube çevrimiçi önizlenir; yerel dosyalar düzenlenebilir.",12,MUTED,false),-2);
+        add(body,input,-2);add(body,text("HTTPS video dosyası, haber sayfası veya YouTube bağlantısı. Açık video dosyaları düzenlemeye alınır; YouTube için yetkili kaynak dosyası gerekir.",12,MUTED,false),-2);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Video bağlantısı").setView(body)
             .setPositiveButton("Tamam",null).setNeutralButton("Yapıştır",null).setNegativeButton("Vazgeç",null).create();
         dialog.setOnShowListener(x->{
@@ -430,7 +442,8 @@ public final class MainActivity extends Activity {
         Intent player=new Intent(this,YoutubePreviewActivity.class);player.putExtra(YoutubePreviewActivity.EXTRA_ID,id);
         startActivityForResult(player,YOUTUBE_PREVIEW);
     }
-    void importLink(URL entered,URL chosen,boolean selected){
+    void importLink(URL entered,URL chosen,boolean selected){importLink(entered,chosen,selected,0);}
+    void importLink(URL entered,URL chosen,boolean selected,int depth){
         if(busy)return;
         if(YoutubeLink.isYoutube(chosen)){openYoutube(chosen);return;}
         start(selected?"Video indiriliyor…":"Bağlantı inceleniyor…");
@@ -438,11 +451,11 @@ public final class MainActivity extends Activity {
             EvidenceCase next=null;LinkSource.Session session=new LinkSource.Session(engine::check);linkSession=session;
             try(LinkSource.Response response=session.open(chosen)){
                 if(response.page){
-                    if(selected)throw new IOException("Seçilen bağlantı bir oynatıcı sayfası. YouTube adresleri çevrimiçi önizlenir; diğer siteler için doğrudan indirilebilir video dosyası gerekir.");
+                    if(depth>=3){URL p=response.url;postUi(()->offerPagePreview(entered,p));return;}
                     report(-1,"Sayfadaki video bağlantıları aranıyor");
                     List<URL> urls=LinkSource.candidates(response.url,response.pageText());engine.check();
-                    if(urls.isEmpty())throw new IOException("Sayfada indirilebilir video bağlantısı bulunamadı. Oturum, JavaScript, DRM veya akış listesi gerektiren yayınlar desteklenmez.");
-                    postUi(()->{if(urls.size()==1){finish("Video bağlantısı bulundu");importLink(entered,urls.get(0),true);}else showLinkCandidates(entered,urls);});return;
+                    if(urls.isEmpty()){URL p=response.url;postUi(()->offerPagePreview(entered,p));return;}
+                    postUi(()->{if(engine.cancelled){finish("Bağlantı işlemi iptal edildi");if(loaded)requestPreview(false,false);return;}if(urls.size()==1){finish("Video bağlantısı bulundu");importLink(entered,urls.get(0),true,depth+1);}else showLinkCandidates(entered,urls,depth+1);});return;
                 }
                 long available=getCacheDir().getUsableSpace()-128L*1024*1024;
                 long limit=Math.min(LinkSource.MAX_VIDEO,available);
@@ -462,19 +475,29 @@ public final class MainActivity extends Activity {
             finally{session.close();if(linkSession==session)linkSession=null;}
         });
     }
-    void showLinkCandidates(URL entered,List<URL> urls){
+    void offerPagePreview(URL entered,URL page){
+        if(engine.cancelled){finish("Bağlantı işlemi iptal edildi");if(loaded)requestPreview(false,false);return;}
+        finish("İndirilebilir dosya bulunamadı");
+        new AlertDialog.Builder(this).setTitle("Video sayfası")
+            .setMessage("Sayfa dinamik bir oynatıcı kullanıyor olabilir. Sayfayı açıp açık video dosyası bağlantısını arayabilir veya yetkili kaynak dosyasını seçebilirsiniz.")
+            .setPositiveButton("Sayfayı aç",(d,i)->{
+                Intent in=new Intent(this,PagePreviewActivity.class);in.putExtra(PagePreviewActivity.EXTRA_ENTERED,entered.toExternalForm());in.putExtra(PagePreviewActivity.EXTRA_PAGE,page.toExternalForm());startActivityForResult(in,PAGE_PREVIEW);
+            }).setNeutralButton("Dosya Seç",(d,i)->pick(true)).setNegativeButton("Vazgeç",(d,i)->{if(loaded)requestPreview(false,false);}).setOnCancelListener(d->{if(loaded)requestPreview(false,false);}).show();
+    }
+    void showLinkCandidates(URL entered,List<URL> urls,int depth){
         finish(urls.size()+" video bağlantısı bulundu");
         String[] labels=new String[urls.size()];
         for(int i=0;i<labels.length;i++){URL u=urls.get(i);String path=u.getPath();if(path.length()>72)path="…"+path.substring(path.length()-71);labels[i]=(i+1)+". "+(YoutubeLink.isYoutube(u)?"YouTube • Çevrimiçi önizleme":LinkSource.name(u,""))+"\n"+LinkSource.origin(u)+path;}
-        new AlertDialog.Builder(this).setTitle("Video bağlantısını seçin").setItems(labels,(d,i)->importLink(entered,urls.get(i),true))
+        new AlertDialog.Builder(this).setTitle("Video bağlantısını seçin").setItems(labels,(d,i)->importLink(entered,urls.get(i),true,depth))
             .setNegativeButton("Vazgeç",(d,i)->{if(loaded)requestPreview(false,false);}).setOnCancelListener(d->{if(loaded)requestPreview(false,false);}).show();
     }
-    void load(Uri uri){
+    void load(Uri uri){load(uri,false);}
+    void load(Uri uri,boolean analysis){
         if(busy)return;start("Dosya içeri alınıyor…");
         work.execute(()->{EvidenceCase next=null;try{
             String name="video";long bytes=-1;try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){if(c!=null&&c.moveToFirst()){name=c.getString(0);if(!c.isNull(1))bytes=c.getLong(1);}}catch(Exception ignored){}if(name==null)name="video";
             next=new EvidenceCase(this,name,"Belirtilmedi",true);
-            next.copyImport(uri,bytes,engine,(f,l)->report(f<0?-1:f*.30,l));completeImport(next,false);next=null;
+            next.copyImport(uri,bytes,engine,(f,l)->report(f<0?-1:f*.30,l));completeImport(next,analysis);next=null;
         }catch(Exception|OutOfMemoryError e){discardImport(next);postUi(()->{if(engine.cancelled)finish("Dosya aktarımı iptal edildi");else fail(e instanceof Exception?(Exception)e:new IOException("Cihaz bellek sınırı aşıldı."));if(loaded)requestPreview(false,false);});}});
     }
     void discardImport(EvidenceCase next){if(next!=null&&next!=evidence)try{removeTree(next.dir);}catch(IOException ignored){}}
@@ -491,7 +514,7 @@ public final class MainActivity extends Activity {
             directOriginalFailed=false;loaded=true;frames=n;current=0;shownFrame=-1;trackAnchor=-1;crop=null;perspective=null;rotation=0;selectMask=false;viewer.cancelPerspective();viewer.selecting=false;masks.clear();maskPresentation=false;updateMaskControls();comparisonInfo.setVisibility(View.GONE);state.setText("");viewer.setImages(null,null,true);
             timeline.setMax(n-1);timeline.setProgress(0);updateFrameText();finish("Video hazır");updateTimingControls();
             if((profiles&~AutoTune.SLOW)==0&&value(bright)==0&&value(contrast)==0&&value(gamma)==0&&value(sharp)==0&&value(noise)==0){
-                setViewMode(0);if(fromLink)prepareVideo(false);else requestPreview(true,false);
+                setViewMode(fromLink?1:0);requestPreview(true,false);
             }else requestPreview(true,true);
         });
     }
