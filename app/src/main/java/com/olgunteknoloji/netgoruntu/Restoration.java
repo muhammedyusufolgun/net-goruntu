@@ -10,7 +10,7 @@ import java.util.concurrent.*;
  */
 strictfp final class Restoration {
     static final int WIENER=1<<28, RL=1<<29, AUTO=WIENER|RL, MASK=AUTO;
-    static final String MODEL="bounded_wiener_rl_psf_v1";
+    static final String MODEL="bounded_wiener_rl_psf_q10_v2";
     static final int RL_MAX_PIXELS=300_000, TILE=256, FREQ=128;
     // Independent tiles write disjoint output coordinates; fixed bounded CPU workers.
     private static final ExecutorService POOL=Executors.newFixedThreadPool(2,r->{Thread t=new Thread(r,"netgoruntu-wiener");t.setDaemon(true);return t;});
@@ -23,9 +23,9 @@ strictfp final class Restoration {
         return .012+.040*(1-Math.max(0,Math.min(100,strength))/100.0)+.0015*Math.max(0,noise)+(two?.012:0);
     }
     static final class Stats {
-        int wiener,rl,skipped;long changed;
+        int wiener,rl,skipped;long changed;String backendSummary="",backendTsv="—\t0\t0\t0\t0\t0\tfalse\t\t";
         void merge(Stats s){wiener+=s.wiener;rl+=s.rl;skipped+=s.skipped;changed+=s.changed;}
-        String summary(){return "Kurtarma: Wiener "+wiener+" • R–L "+rl+" • Korunan "+skipped+" • "+changed+" luma";}
+        String summary(){return "Kurtarma: Wiener "+wiener+" • R–L "+rl+" • Korunan "+skipped+" • "+changed+" luma"+(backendSummary.isEmpty()?"":" • "+backendSummary);}
     }
     static final class Output {final byte[] pixels;final Stats stats;Output(byte[] pixels,Stats stats){this.pixels=pixels;this.stats=stats;}}
     static float clamp(float x,float lo,float hi){return Math.max(lo,Math.min(hi,x));}
@@ -79,26 +79,16 @@ strictfp final class Restoration {
     }
     // All work arrays are private; pixels outside the selected ROI and chroma are untouched.
     static void axis(float[] in,float[] out,int w,int h,float[] kernel,int dx,int dy,TemporalFusion.Check check)throws Exception{
-        int rad=kernel.length/2;
-        for(int y=0;y<h;y++){
-            if((y&31)==0)check.check();
-            for(int x=0;x<w;x++){
-                float sum=0;
-                if(x>=rad&&x<w-rad&&y>=rad&&y<h-rad){
-                    int step=dx+dy*w,pos=y*w+x-rad*step;
-                    for(int i=0;i<kernel.length;i++,pos+=step)sum+=kernel[i]*in[pos];
-                }else{
-                    for(int k=-rad;k<=rad;k++)sum+=kernel[k+rad]*in[clamp(y+k*dy,0,h-1)*w+clamp(x+k*dx,0,w-1)];
-                }
-                out[y*w+x]=sum;
-            }
-        }
+        ComputeBackend.axis(in,out,w,h,kernel,dx,dy,check,null);
     }
     static void convolve(float[] in,float[] out,float[] tmp,int w,int h,float[] kernel,Plan p,TemporalFusion.Check check)throws Exception{
-        if(p.diag!=0)axis(in,out,w,h,kernel,1,p.diag,check);
-        else if(p.two){axis(in,tmp,w,h,kernel,1,0,check);axis(tmp,out,w,h,kernel,0,1,check);}
-        else if(p.axes==DetailMode.HORIZONTAL)axis(in,out,w,h,kernel,1,0,check);
-        else axis(in,out,w,h,kernel,0,1,check);
+        convolve(in,out,tmp,w,h,kernel,p,check,null);
+    }
+    static void convolve(float[] in,float[] out,float[] tmp,int w,int h,float[] kernel,Plan p,TemporalFusion.Check check,ComputeBackend.Session session)throws Exception{
+        if(p.diag!=0)ComputeBackend.axis(in,out,w,h,kernel,1,p.diag,check,session);
+        else if(p.two){ComputeBackend.axis(in,tmp,w,h,kernel,1,0,check,session);ComputeBackend.axis(tmp,out,w,h,kernel,0,1,check,session);}
+        else if(p.axes==DetailMode.HORIZONTAL)ComputeBackend.axis(in,out,w,h,kernel,1,0,check,session);
+        else ComputeBackend.axis(in,out,w,h,kernel,0,1,check,session);
     }
     static final class Patch {
         final int w,h,l,t,cw,ch;final float[] input;
@@ -125,17 +115,17 @@ strictfp final class Restoration {
             a[i]=hi-lo<=1?source[i]:clamp(a[i],Math.max(1,Math.max(source[i]-bound,lo-m)),Math.min(256,Math.min(source[i]+bound,hi+m)));
         }}
     }
-    static float[] wiener(Patch patch,Plan p,TemporalFusion.Check check)throws Exception{
+    static float[] wiener(Patch patch,Plan p,TemporalFusion.Check check,ComputeBackend.Session session)throws Exception{
         float[] out=new float[patch.input.length],tmp=new float[out.length];
-        convolve(patch.input,out,tmp,patch.w,patch.h,p.inverse,p,check);constrain(out,patch,p,check);return out;
+        convolve(patch.input,out,tmp,patch.w,patch.h,p.inverse,p,check,session);constrain(out,patch,p,check);return out;
     }
-    static float[] lucy(Patch patch,Plan p,TemporalFusion.Check check)throws Exception{
+    static float[] lucy(Patch patch,Plan p,TemporalFusion.Check check,ComputeBackend.Session session)throws Exception{
         float[] estimate=patch.input.clone(),pred=new float[estimate.length],ratio=new float[estimate.length],correction=new float[estimate.length],tmp=new float[estimate.length];
         final float damp=(float)Math.max(.25,.92-.005*p.noise),blend=.55f+.45f*p.sharp/100f;
         for(int it=0;it<p.iterations;it++){
-            check.check();convolve(estimate,pred,tmp,patch.w,patch.h,p.psf,p,check);
+            check.check();convolve(estimate,pred,tmp,patch.w,patch.h,p.psf,p,check,session);
             for(int i=0;i<ratio.length;i++)ratio[i]=clamp(patch.input[i]/Math.max(1,pred[i]),.68f,1.45f);
-            convolve(ratio,correction,tmp,patch.w,patch.h,p.psf,p,check);
+            convolve(ratio,correction,tmp,patch.w,patch.h,p.psf,p,check,session);
             for(int i=0;i<estimate.length;i++){
                 float next=estimate[i]*(1+damp*(correction[i]-1));
                 estimate[i]=clamp(next*.995f+.005f*patch.input[i],1,256);
@@ -145,8 +135,8 @@ strictfp final class Restoration {
         constrain(estimate,patch,p,check);return estimate;
     }
     // A model-consistency score, not a recognition probability or an OCR score.
-    static double score(Patch patch,Plan p,float[] image,TemporalFusion.Check check)throws Exception{
-        float[] pred=new float[image.length],tmp=new float[image.length];convolve(image,pred,tmp,patch.w,patch.h,p.psf,p,check);
+    static double score(Patch patch,Plan p,float[] image,TemporalFusion.Check check,ComputeBackend.Session session)throws Exception{
+        float[] pred=new float[image.length],tmp=new float[image.length];convolve(image,pred,tmp,patch.w,patch.h,p.psf,p,check,session);
         double error=0,flat=0;int n=0;
         for(int y=patch.t;y<patch.t+patch.ch;y++)for(int x=patch.l;x<patch.l+patch.cw;x++){
             int i=y*patch.w+x;float v=patch.input[i],d=pred[i]-v;error+=(double)d*d;n++;
@@ -159,15 +149,15 @@ strictfp final class Restoration {
         float min=256,max=0;for(int y=p.t;y<p.t+p.ch;y++)for(int x=p.l;x<p.l+p.cw;x++){float v=p.input[y*p.w+x];min=Math.min(min,v);max=Math.max(max,v);}
         return max-min>=8;
     }
-    static void applyPatch(byte[] source,byte[] dest,int w,int h,int x,int y,int cw,int ch,int mode,Plan plan,Stats stats,TemporalFusion.Check check)throws Exception{
+    static void applyPatch(byte[] source,byte[] dest,int w,int h,int x,int y,int cw,int ch,int mode,Plan plan,Stats stats,TemporalFusion.Check check,ComputeBackend.Session session)throws Exception{
         check.check();int halo=mode==WIENER?plan.inverse.length/2+plan.psf.length/2+2:Math.max(24,Math.min(64,plan.psf.length*plan.iterations));
         Patch patch=new Patch(source,w,h,x,y,cw,ch,halo);
         if(!suitable(patch)){stats.skipped++;return;}
-        float[] win=null,rl=null;double ws=Double.POSITIVE_INFINITY,rs=Double.POSITIVE_INFINITY,base=score(patch,plan,patch.input,check);
+        float[] win=null,rl=null;double ws=Double.POSITIVE_INFINITY,rs=Double.POSITIVE_INFINITY,base=score(patch,plan,patch.input,check,session);
         // Near-flat/noiseless patches need no inverse; the projection cannot distinguish useful restoration.
         if(base<.15){stats.skipped++;return;}
-        if(mode!=RL){win=wiener(patch,plan,check);ws=score(patch,plan,win,check);}
-        if(mode!=WIENER){rl=lucy(patch,plan,check);rs=score(patch,plan,rl,check);}
+        if(mode!=RL){win=wiener(patch,plan,check,session);ws=score(patch,plan,win,check,session);}
+        if(mode!=WIENER){rl=lucy(patch,plan,check,session);rs=score(patch,plan,rl,check,session);}
         // Automatic choice prefers the conservative filter for a near tie.
         // Manual modes still refuse a candidate worsening the forward model.
         boolean useRL=rl!=null&&(win==null||rs<ws*.97);
@@ -181,6 +171,18 @@ strictfp final class Restoration {
         }
     }
     static Output restore(byte[] source,int w,int h,TemporalFusion.Area roi,int flags,int scale,int strength,int noise,TemporalFusion.Check check)throws Exception{
+        return restore(source,w,h,roi,flags,scale,strength,noise,check,null);
+    }
+    static Output restore(byte[] source,int w,int h,TemporalFusion.Area roi,int flags,int scale,int strength,int noise,TemporalFusion.Check check,ComputeBackend.Session session)throws Exception{
+        if(session==null)return restoreImpl(source,w,h,roi,flags,scale,strength,noise,check,null);
+        session.beginFrame();
+        if(enabled(flags,strength))session.prepare((long)(roi.r-roi.l)*(roi.b-roi.t)*scale*scale,check);
+        Output result;
+        try{result=restoreImpl(source,w,h,roi,flags,scale,strength,noise,check,session);}
+        catch(ComputeBackend.Failure e){session.fallback(e);result=restoreImpl(source,w,h,roi,flags,scale,strength,noise,check,session);}
+        result.stats.backendSummary=session.summary();result.stats.backendTsv=session.tsv();return result;
+    }
+    private static Output restoreImpl(byte[] source,int w,int h,TemporalFusion.Area roi,int flags,int scale,int strength,int noise,TemporalFusion.Check check,ComputeBackend.Session session)throws Exception{
         Stats stats=new Stats();int mode=mode(flags);
         if(!enabled(flags,strength))return new Output(source,stats);
         int l=clamp(roi.l*scale,0,w-1),t=clamp(roi.t*scale,0,h-1),r=clamp(roi.r*scale,l+1,w),b=clamp(roi.b*scale,t+1,h);
@@ -189,17 +191,17 @@ strictfp final class Restoration {
         // Auto compares both on a bounded ROI; large regions use Wiener only.
         if(mode==AUTO&&area>RL_MAX_PIXELS)mode=WIENER;
         byte[] dest=source.clone();
-        if(mode!=WIENER){applyPatch(source,dest,w,h,l,t,r-l,b-t,mode,plan,stats,check);}
-        else if(area<=RL_MAX_PIXELS||Runtime.getRuntime().availableProcessors()<2){
+        if(mode!=WIENER){applyPatch(source,dest,w,h,l,t,r-l,b-t,mode,plan,stats,check,session);}
+        else if(area<=RL_MAX_PIXELS||Runtime.getRuntime().availableProcessors()<2||session!=null&&session.active()){
             for(int y=t;y<b;y+=TILE)for(int x=l;x<r;x+=TILE)
-                applyPatch(source,dest,w,h,x,y,Math.min(TILE,r-x),Math.min(TILE,b-y),WIENER,plan,stats,check);
+                applyPatch(source,dest,w,h,x,y,Math.min(TILE,r-x),Math.min(TILE,b-y),WIENER,plan,stats,check,session);
         }else{
             // Limit inflight tiles to two. Every task only reads the immutable source.
             Future<Stats> first=null,second=null;
             try{
                 for(int y=t;y<b;y+=TILE)for(int x=l;x<r;x+=TILE){
                     check.check();final int tx=x,ty=y,tw=Math.min(TILE,r-x),th=Math.min(TILE,b-y);
-                    Future<Stats> f=POOL.submit(()->{Stats local=new Stats();applyPatch(source,dest,w,h,tx,ty,tw,th,WIENER,plan,local,check);return local;});
+                    Future<Stats> f=POOL.submit(()->{Stats local=new Stats();applyPatch(source,dest,w,h,tx,ty,tw,th,WIENER,plan,local,check,session);return local;});
                     if(first==null)first=f;
                     else{second=f;stats.merge(first.get());first=second;second=null;}
                 }

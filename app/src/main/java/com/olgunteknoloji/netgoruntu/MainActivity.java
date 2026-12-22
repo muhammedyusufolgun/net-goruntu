@@ -23,12 +23,12 @@ public final class MainActivity extends Activity {
     static final int DARK=0xff0f2541,BLUE=0xff0284c7,INK=0xff24364a,MUTED=0xff64748b,BG=0xfff8fafc,BORDER=0xffdbe3ed,GREEN=0xffdcfce7,RED=0xffdc2626;
     final ExecutorService work=Executors.newSingleThreadExecutor();final Handler ui=new Handler(Looper.getMainLooper());
     FfEngine engine,previewEngine;EvidenceCase evidence;FfEngine.Meta meta;
-    int frames,current,rotation,profiles,speedIndex,fpsIndex;boolean playRequested,timingResumePending;boolean loaded,busy,selectMask,maskPresentation,previewRunning,resetPreviewZoom,settingControls;volatile boolean destroyed;
+    int frames,current,rotation,profiles,speedIndex,fpsIndex,computeMode=ComputeBackend.AUTO;boolean playRequested,timingResumePending;boolean loaded,busy,selectMask,maskPresentation,previewRunning,resetPreviewZoom,settingControls;volatile boolean destroyed;
     long revision,progressLast;RectF crop;Perspective perspective;File pendingReceipt;JSONObject pendingSaveDetails;final JSONObject[] preparedDetails=new JSONObject[4];final ArrayList<RectF> masks=new ArrayList<>();
     final LinkedHashMap<Button,Integer> profileButtons=new LinkedHashMap<>();
     final LinkedHashMap<Integer,Button> goalButtons=new LinkedHashMap<>();
     final LinkedHashMap<Integer,LinearLayout> goalPanels=new LinkedHashMap<>();
-    final ArrayList<Button> blurButtons=new ArrayList<>(),diagonalButtons=new ArrayList<>(),windowButtons=new ArrayList<>(),pixelButtons=new ArrayList<>(),groupActions=new ArrayList<>(),restoreButtons=new ArrayList<>();
+    final ArrayList<Button> blurButtons=new ArrayList<>(),diagonalButtons=new ArrayList<>(),windowButtons=new ArrayList<>(),pixelButtons=new ArrayList<>(),groupActions=new ArrayList<>(),restoreButtons=new ArrayList<>(),computeButtons=new ArrayList<>();
     int trackAnchor=-1;final ArrayList<Button> trackButtons=new ArrayList<>();int selectedGoal=AnalysisPreset.NONE;TextView goalStatus;Button manualGoal,resetFilterButton;
     final Runnable previewTask=this::runPreview;
     int filterResumeMs=-1;
@@ -42,9 +42,9 @@ public final class MainActivity extends Activity {
     EvidenceCase rawOwner,preparedOwner;int rawFrame=-1,deintFrame=-1,shownFrame=-1;
     Bitmap rawBitmap;File rawPng,deintPng,pendingSave,temporalRaw;EvidenceCase temporalOwner;String temporalKey="",temporalSummary="";final File[] preparedFiles=new File[4];final String[] preparedKeys={"","","",""};
     static final class Input {
-        final EvidenceCase ec;final FfEngine.Meta md;final int frame,total,flags,rot,b,c,g,s,n,frameRate;final double speed;final RectF crop;final Perspective perspective;final List<RectF> masks;final boolean presentation;
-        Input(EvidenceCase ec,FfEngine.Meta md,int frame,int total,int flags,int rot,int b,int c,int g,int s,int n,RectF crop,List<RectF> masks,double speed,int frameRate,boolean presentation,Perspective perspective){
-            this.perspective=perspective;this.speed=speed;this.frameRate=frameRate;this.presentation=presentation&&!masks.isEmpty();this.ec=ec;this.md=md;this.frame=frame;this.total=total;this.flags=flags;this.rot=rot;this.b=b;this.c=c;this.g=g;this.s=s;this.n=n;
+        final EvidenceCase ec;final FfEngine.Meta md;final int frame,total,flags,rot,b,c,g,s,n,frameRate,computeMode;final double speed;final RectF crop;final Perspective perspective;final List<RectF> masks;final boolean presentation;
+        Input(EvidenceCase ec,FfEngine.Meta md,int frame,int total,int flags,int rot,int b,int c,int g,int s,int n,RectF crop,List<RectF> masks,double speed,int frameRate,boolean presentation,Perspective perspective,int computeMode){
+            this.computeMode=computeMode;this.perspective=perspective;this.speed=speed;this.frameRate=frameRate;this.presentation=presentation&&!masks.isEmpty();this.ec=ec;this.md=md;this.frame=frame;this.total=total;this.flags=flags;this.rot=rot;this.b=b;this.c=c;this.g=g;this.s=s;this.n=n;
             this.crop=crop==null?null:new RectF(crop);this.masks=new ArrayList<>();for(RectF m:masks)this.masks.add(new RectF(m));
         }
     }
@@ -84,6 +84,7 @@ public final class MainActivity extends Activity {
         for(Button b:windowButtons)b.setText("Kare sayısı: "+((profiles&TemporalFusion.ADAPTIVE)!=0?"Oto (5–15)":TemporalFusion.window(profiles)));
         for(Button b:diagonalButtons)b.setText(DetailMode.diagonal(profiles)==0?"Çapraz iz: Kapalı":DetailMode.directionLabel(profiles));
         for(Button b:restoreButtons){b.setText("Kurtarma: "+Restoration.label(profiles));selectedStyle(b,Restoration.mode(profiles)!=0);}
+        for(Button b:computeButtons)b.setText("İşlemci: "+ComputeBackend.label(computeMode));
         for(Button b:blurButtons)b.setText("Bulanıklık: "+DetailMode.blurLabel(profiles));
         updateGoalState();
     }
@@ -158,6 +159,11 @@ public final class MainActivity extends Activity {
             .setMessage("Otomatik: küçük alanda Wiener ve Richardson–Lucy yöntemlerini kaynakla tutarlılık üzerinden karşılaştırır. Büyük alanda Wiener kullanır. Wiener: düzenlileştirilmiş frekans filtresi. Richardson–Lucy: yinelemeli bulanıklık giderme (en çok 300.000 işlenen piksel). Yöntemler plaka karakteri üretmez; sonuç bir tanıma doğrulaması değildir. Gerekirse daha küçük alan seçin veya Netlik değerini azaltın.")
             .setPositiveButton("Tamam",null).show();return true;});
         restoreButtons.add(b);add(p,b,38);space(p,5);
+        Button compute=button("İşlemci: Otomatik",false,()->{if(!busy){computeMode=(computeMode+1)%3;updateProfiles();requestPreview(false,true);}});
+        compute.setOnLongClickListener(v->{new AlertDialog.Builder(this).setTitle("İşlemci seçimi")
+            .setMessage("Kurtarma yönteminin konvolüsyon geçişleri için: Otomatik, küçük alanlarda CPU kullanır; diğerlerinde destek varsa GPU dener. CPU her zaman yerel referanstır. GPU, OpenGL ES 3.1 desteğini ve tam sayı öz testini gerektirir. Doğrulama hatasında ilgili kare CPU ile yeniden işlenir. Diğer filtreler CPU'da kalır. Hız artışı cihaza bağlıdır.")
+            .setPositiveButton("Tamam",null).show();return true;});
+        computeButtons.add(compute);add(p,compute,38);space(p,5);
     }
     void addDirection(LinearLayout p){
         addFilterRow(p,directionProfile("Yatay iz ↔",AutoTune.HORIZONTAL,"Sağa-sola uzayan hareket bulanıklığını azaltmayı dener."),
@@ -264,7 +270,7 @@ public final class MainActivity extends Activity {
         if(wasPlaying)prepareVideo(false,mode,resume);
     }
     int viewHeight(){int h=getResources().getConfiguration().screenHeightDp;return dp(Math.max(86,Math.min(250,Math.round(h*(h<470?.29f:.34f)))));}
-    @Override public void onCreate(Bundle saved){super.onCreate(saved);engine=new FfEngine(this);previewEngine=new FfEngine(this);build();controls();}
+    @Override public void onCreate(Bundle saved){super.onCreate(saved);engine=new FfEngine(this,AndroidGpu::open);previewEngine=new FfEngine(this,AndroidGpu::open);build();controls();}
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);imagePanel.getLayoutParams().height=fullscreen?-1:viewHeight();imagePanel.requestLayout();}
     void build(){
         LinearLayout root=rootLayout=column();root.setBackgroundColor(BG);setContentView(root);
@@ -349,7 +355,7 @@ public final class MainActivity extends Activity {
         try{for(SeekBar s:new SeekBar[]{bright,contrast,gamma,sharp,noise})s.setProgress(100);}finally{settingControls=false;}
         effective.setText("Filtre yok");updateProfiles();requestPreview(false,true);
     }
-    Input snapshot(){return new Input(evidence,meta,current,frames,profiles|(trackAnchor>=0?TargetTrack.FLAG:0),rotation,value(bright),value(contrast),value(gamma),value(sharp),value(noise),crop,masks,selectedSpeed(),selectedFps(),maskPresentation,perspective);}
+    Input snapshot(){return new Input(evidence,meta,current,frames,profiles|(trackAnchor>=0?TargetTrack.FLAG:0),rotation,value(bright),value(contrast),value(gamma),value(sharp),value(noise),crop,masks,selectedSpeed(),selectedFps(),maskPresentation,perspective,computeMode);}
     void controls(){
         boolean ok=loaded&&!busy;for(Button b:new Button[]{play,save,seekExact,prev,next,back,forward,chooseCrop,chooseMask,clearCrop,clearMasks,rotate,find,originalMode,processedMode,compareMode,pixelView}){b.setEnabled(ok);b.setAlpha(ok?1:.45f);}
         open.setEnabled(!busy);open.setAlpha(busy?.45f:1);cancel.setEnabled(busy);cancel.setVisibility(busy?View.VISIBLE:View.INVISIBLE);timeline.setEnabled(ok);
@@ -359,6 +365,7 @@ public final class MainActivity extends Activity {
         for(Button b:goalButtons.values()){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
         for(Button b:windowButtons){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
         for(Button b:diagonalButtons){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
+        for(Button b:computeButtons){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
         for(Button b:restoreButtons){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
         for(Button b:blurButtons){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
         for(Button b:groupActions){b.setEnabled(ok);b.setAlpha(ok?1:.45f);}
@@ -417,7 +424,7 @@ public final class MainActivity extends Activity {
         AutoTune.Values v=AutoTune.combine(st,in.flags,in.b,in.c,in.g,in.s,in.n);
         int resolved=AutoTune.resolveProfiles(st,in.flags);
         if((resolved&TemporalFusion.FLAG)!=0&&DetailMode.textual(resolved)&&SuperResolution.supported(rawBitmap.getWidth(),rawBitmap.getHeight()))resolved|=SuperResolution.FLAG;
-        Recipe result=new Recipe(v.b,v.c,v.g,v.s,v.n,v.gray,v.norm,v.deint||(((in.flags&(AutoTune.AUTO|TemporalFusion.FLAG))!=0)&&in.md.interlaced),in.rot,in.crop,in.masks,0,Math.max(0,in.total-1),false,in.speed,resolved).withTiming(in.speed,in.frameRate).withPerspective(in.perspective);
+        Recipe result=new Recipe(v.b,v.c,v.g,v.s,v.n,v.gray,v.norm,v.deint||(((in.flags&(AutoTune.AUTO|TemporalFusion.FLAG))!=0)&&in.md.interlaced),in.rot,in.crop,in.masks,0,Math.max(0,in.total-1),false,in.speed,resolved).withTiming(in.speed,in.frameRate).withPerspective(in.perspective).withComputeMode(in.computeMode);
         if((in.flags&TargetTrack.FLAG)!=0&&in.crop!=null)result=result.withTracking(in.frame);
         return result.superEnabled()||result.trackingEnabled()?result.alignCrop(rawBitmap.getWidth(),rawBitmap.getHeight()):result;
     }
@@ -441,7 +448,7 @@ public final class MainActivity extends Activity {
         Preview x=new Preview();x.full=rawBitmap;x.ref=reference(rawBitmap,r);x.recipe=r;
         String graph=r.graph(in.presentation,false,false);File result=new File(in.ec.dir,"live-processed.png");
         if(r.rawPipeline()){
-            int w=rawBitmap.getWidth(),h=rawBitmap.getHeight();String key=in.frame+"|window="+r.temporalWindow()+"|adaptive="+((r.profiles&TemporalFusion.ADAPTIVE)!=0)+"|deint="+r.deinterlace+"|sr="+r.superEnabled()+"|"+((r.superEnabled()||r.restorationEnabled())?r.sharpness+"|"+r.noise+"|"+r.profiles:"")+"|"+(r.crop==null?"full":Recipe.rectJson(r.crop).toString());
+            int w=rawBitmap.getWidth(),h=rawBitmap.getHeight();String key=in.frame+"|window="+r.temporalWindow()+"|adaptive="+((r.profiles&TemporalFusion.ADAPTIVE)!=0)+"|deint="+r.deinterlace+"|compute="+r.computeMode+"|sr="+r.superEnabled()+"|"+((r.superEnabled()||r.restorationEnabled())?r.sharpness+"|"+r.noise+"|"+r.profiles:"")+"|"+(r.crop==null?"full":Recipe.rectJson(r.crop).toString());
             if(temporalOwner!=in.ec||!key.equals(temporalKey)||temporalRaw==null||!temporalRaw.isFile()){
                 temporalOwner=null;temporalKey="";temporalRaw=new File(in.ec.dir,"live-temporal.yuv");
                 temporalSummary=previewEngine.temporalFrame(in.ec.source,in.md,r,in.frame,in.total,w,h,temporalRaw,in.ec.diagnostic);
@@ -677,6 +684,7 @@ public final class MainActivity extends Activity {
                     int decodedFrames=engine.verifyOutput(output,in.total,new File(in.ec.dir,name+"-metadata.json"),in.ec.diagnostic,(f,l)->report(.9,l));
                     JSONObject details=new JSONObject().put("recipe",r.json()).put("presentation_mask_applied",presentation).put("analysis_frame_zero_based",in.frame).put("ffmpeg_command",new JSONArray(command)).put("decoded_frames",decodedFrames);
                     if(r.temporalEnabled())details.put("temporal_log",temporalAudit.getName()).put("temporal_log_digest",EvidenceCase.digest(temporalAudit,engine,null));
+                    if(r.restorationEnabled())details.put("restoration_compute_summary",engine.lastComputeStatus).put("restoration_gpu_passes",engine.lastGpuPasses).put("restoration_cpu_passes",engine.lastCpuPasses);
                     if(r.trackingEnabled())details.put("tracking_valid_frames",engine.lastTrackValid).put("tracking_held_frames",in.total-engine.lastTrackValid);
                     in.ec.append(targetMode==2?"MP4_COMPARISON_PREPARED":targetMode==0?"MP4_REFERENCE_PREPARED":"MP4_PREPARED",details);
                     preparedFiles[cacheSlot]=output;preparedKeys[cacheSlot]=key;preparedDetails[cacheSlot]=details;
@@ -692,7 +700,7 @@ public final class MainActivity extends Activity {
                     else export.run();
                 }else{
                     showPlayback(file,targetMode,resumeMs,false,multiApplied);
-                    if(tracked||restored){comparisonInfo.setVisibility(View.VISIBLE);comparisonInfo.setText((tracked?trackingStatus:"")+(tracked&&restored?" • ":"")+(restored?"Kurtarma: "+restorationLabel:""));if(tracked&&valid<in.total)Toast.makeText(this,"Takip kaybı olan karelerde son alan sabit tutulur.",Toast.LENGTH_LONG).show();}
+                    if(tracked||restored){comparisonInfo.setVisibility(View.VISIBLE);comparisonInfo.setText((tracked?trackingStatus:"")+(tracked&&restored?" • ":"")+(restored?"Kurtarma: "+restorationLabel+" • "+details.optString("restoration_compute_summary"):""));if(tracked&&valid<in.total)Toast.makeText(this,"Takip kaybı olan karelerde son alan sabit tutulur.",Toast.LENGTH_LONG).show();}
                 }
             });
         }catch(Exception|OutOfMemoryError e){postUi(()->fail(e instanceof Exception?(Exception)e:new IOException("Cihaz bellek sınırı aşıldı.")));}});

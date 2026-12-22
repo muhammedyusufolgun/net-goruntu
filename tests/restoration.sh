@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 D="$(mktemp -d)"; trap 'rm -rf "$D"' EXIT
 SRC=app/src/main/java/com/olgunteknoloji/netgoruntu
 mkdir -p "$D/classes"
-SOURCES=(tests/android/graphics/RectF.java tests/host-stubs/org/json/*.java tests/temporal-stubs/android/content/Context.java tests/temporal-stubs/android/content/pm/ApplicationInfo.java tests/temporal-stubs/com/olgunteknoloji/netgoruntu/EvidenceCase.java "$SRC/TemporalFusion.java" "$SRC/Restoration.java" "$SRC/TargetTrack.java" "$SRC/SuperResolution.java" "$SRC/TemporalMatroska.java" "$SRC/Recipe.java" "$SRC/Perspective.java" "$SRC/DetailMode.java" "$SRC/PlaybackTiming.java" "$SRC/FfEngine.java" tests/com/olgunteknoloji/netgoruntu/RestorationTest.java)
+SOURCES=(tests/android/graphics/RectF.java tests/host-stubs/org/json/*.java tests/temporal-stubs/android/content/Context.java tests/temporal-stubs/android/content/pm/ApplicationInfo.java tests/temporal-stubs/com/olgunteknoloji/netgoruntu/EvidenceCase.java "$SRC/TemporalFusion.java" "$SRC/Restoration.java" "$SRC/ComputeBackend.java" "$SRC/TargetTrack.java" "$SRC/SuperResolution.java" "$SRC/TemporalMatroska.java" "$SRC/Recipe.java" "$SRC/Perspective.java" "$SRC/DetailMode.java" "$SRC/PlaybackTiming.java" "$SRC/FfEngine.java" tests/com/olgunteknoloji/netgoruntu/RestorationTest.java)
 if command -v javac >/dev/null; then javac -d "$D/classes" "${SOURCES[@]}"
 else java -m jdk.compiler/com.sun.tools.javac.Main -d "$D/classes" "${SOURCES[@]}"; fi
 FF="$(command -v "${FFMPEG:-ffmpeg}")"; FP="$(command -v "${FFPROBE:-ffprobe}")"
