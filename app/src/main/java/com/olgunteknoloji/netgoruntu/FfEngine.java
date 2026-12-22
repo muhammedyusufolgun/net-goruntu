@@ -185,7 +185,7 @@ final class FfEngine {
                 "-filter_threads","1","-map","0:v:0","-an","-vf",graph,"-frames:v","1","-c:v","png","-pix_fmt","rgb24","-threads","1","-f","image2","-update","1",output.getAbsolutePath()));
         run(ffmpeg,a,diag,null,false);if(!output.isFile()||output.length()==0)throw new IOException("Çok kare önizleme oluşturulamadı.");
     }
-    int lastTrackValid;long lastCpuPasses,lastGpuPasses,lastGpuFull,lastGpuSamples,lastGpuDiscarded;String lastComputeStatus="";
+    int lastTrackValid,lastRestorationAreaFallbackFrames;long lastCpuPasses,lastGpuPasses,lastGpuFull,lastGpuSamples,lastGpuDiscarded;String lastComputeStatus="";
     /** Build deterministic bidirectional coordinates at native resolution.
      * Pre-anchor luma is kept temporarily on disk, not the heap. Never silently
      * use a smaller tracking image or seek to approximately indexed frames. */
@@ -218,7 +218,7 @@ final class FfEngine {
         if(r.first!=0)throw new IOException("Çok kare: başlangıç karesi sıfır olmalıdır.");
         check();int total=r.last+1,size=TemporalFusion.size(w,h);
         if(r.trackingEnabled()&&presentation&&!r.masks.isEmpty())throw new IOException("Hedef takibi ile sunum maskesi birlikte uygulanamaz. Maskeyi kapatın veya takibi kaldırın.");
-        lastTrackValid=0;lastCpuPasses=0;lastGpuPasses=0;lastGpuFull=0;lastGpuSamples=0;lastGpuDiscarded=0;lastComputeStatus="";
+        lastTrackValid=0;lastRestorationAreaFallbackFrames=0;lastCpuPasses=0;lastGpuPasses=0;lastGpuFull=0;lastGpuSamples=0;lastGpuDiscarded=0;lastComputeStatus="";
         TargetTrack.Point[] track=r.trackingEnabled()?trackPlan(source,meta,r,w,h,total,diag,(f,l)->progress.update(.25*f,l)):null;
         Recipe stream=track==null?r:r.forTrackedStream();
         TemporalFusion.Area initialRoi=temporalArea(r,w,h);
@@ -254,7 +254,7 @@ final class FfEngine {
             encoder=launch(a);auxiliary=encoder;ee=drain(encoder.getErrorStream(),diag,true);eo=drain(encoder.getInputStream(),diag,false);
             try(InputStream input=new BufferedInputStream(decoder.getInputStream(),65536);InputStream refInput=refDecoder==null?null:new BufferedInputStream(refDecoder.getInputStream(),65536);OutputStream output=new BufferedOutputStream(encoder.getOutputStream(),65536);
                 BufferedWriter log=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(audit),StandardCharsets.UTF_8))){
-                log.write("frame\tpts_100us\tpts_fallback\twindow_first\twindow_last\taccepted_fusion_and_sr_tiles_by_window_frame\tchanged_luma\tsr_tiles\tsr_phase_x_tiles\tsr_phase_y_tiles\ttrack_status\ttrack_x\ttrack_y\ttrack_width\ttrack_height\twiener_regions\trl_regions\trestoration_preserved_regions\trestoration_changed_luma\tcompute_backend\tcpu_passes\tgpu_passes\tgpu_full_checks\tgpu_sample_checks\tgpu_discarded_passes\tgpu_fallback\tgpu_renderer\tcompute_note\tthermal_status\n");
+                log.write("frame\tpts_100us\tpts_fallback\twindow_first\twindow_last\taccepted_fusion_and_sr_tiles_by_window_frame\tchanged_luma\tsr_tiles\tsr_phase_x_tiles\tsr_phase_y_tiles\ttrack_status\ttrack_x\ttrack_y\ttrack_width\ttrack_height\twiener_regions\trl_regions\trestoration_preserved_regions\trestoration_changed_luma\tcompute_backend\tcpu_passes\tgpu_passes\tgpu_full_checks\tgpu_sample_checks\tgpu_discarded_passes\tgpu_fallback\tgpu_renderer\tcompute_note\tthermal_status\trestoration_requested\trestoration_effective\trestoration_processed_roi_px\trestoration_area_fallback\n");
                 TemporalMatroska mux=new TemporalMatroska(output,cropW*scale,cropH*scale,comparison?2:1,fps);
                 List<byte[]> window=new ArrayList<>();ArrayDeque<byte[]> pool=new ArrayDeque<>();int base=0,next=0;long prior=-1;
                 TemporalFusion.Area roi=temporalArea(r,w,h);byte[] rawReference=refInput==null?null:new byte[size];
@@ -280,8 +280,8 @@ final class FfEngine {
                         if(comparison)original=TargetTrack.crop(original,w*scale,h*scale,point.x*scale,point.y*scale,cropW*scale,cropH*scale);
                     }
                     mux.frame(tick,comparison?new byte[][]{original,processed}:new byte[][]{processed});prior=tick;
-                    log.write(i+"\t"+tick+"\t"+fallback+"\t"+lo+"\t"+hi+"\t"+Arrays.toString(result.accepted)+"\t"+result.changed+"\t"+result.srTiles+"\t"+result.srX+"\t"+result.srY+"\t"+(point==null?"off\t-1\t-1\t0\t0":(point.valid?"valid":"held")+"\t"+point.x+"\t"+point.y+"\t"+cropW+"\t"+cropH)+"\t"+(result.restoration==null?"0\t0\t0\t0":result.restoration.wiener+"\t"+result.restoration.rl+"\t"+result.restoration.skipped+"\t"+result.restoration.changed)+"\t"+(result.restoration==null?"—\t0\t0\t0\t0\t0\tfalse\t\t\tBilinmiyor":result.restoration.backendTsv)+"\n");
-                    if(result.restoration!=null){lastCpuPasses+=backend.cpu.get();lastGpuPasses+=backend.gpu.get();lastGpuFull+=backend.full.get();lastGpuSamples+=backend.sample.get();lastGpuDiscarded+=backend.discarded;lastComputeStatus="GPU "+lastGpuPasses+" / CPU "+lastCpuPasses+" geçiş • Tam "+lastGpuFull+" / Örnek "+lastGpuSamples+" • Termal: "+backend.thermal()+(backend.failed?" • CPU dönüşü: "+backend.reason:backend.reason.isEmpty()?"":" • "+backend.reason);}
+                    log.write(i+"\t"+tick+"\t"+fallback+"\t"+lo+"\t"+hi+"\t"+Arrays.toString(result.accepted)+"\t"+result.changed+"\t"+result.srTiles+"\t"+result.srX+"\t"+result.srY+"\t"+(point==null?"off\t-1\t-1\t0\t0":(point.valid?"valid":"held")+"\t"+point.x+"\t"+point.y+"\t"+cropW+"\t"+cropH)+"\t"+(result.restoration==null?"0\t0\t0\t0":result.restoration.wiener+"\t"+result.restoration.rl+"\t"+result.restoration.skipped+"\t"+result.restoration.changed)+"\t"+(result.restoration==null?"—\t0\t0\t0\t0\t0\tfalse\t\t\tBilinmiyor":result.restoration.backendTsv)+"\t"+(result.restoration==null?"—\t—\t0\tfalse":Restoration.label(result.restoration.requestedMode)+"\t"+Restoration.label(result.restoration.effectiveMode)+"\t"+result.restoration.processedPixels+"\t"+result.restoration.areaFallback())+"\n");
+                    if(result.restoration!=null){if(result.restoration.areaFallback())lastRestorationAreaFallbackFrames++;lastCpuPasses+=backend.cpu.get();lastGpuPasses+=backend.gpu.get();lastGpuFull+=backend.full.get();lastGpuSamples+=backend.sample.get();lastGpuDiscarded+=backend.discarded;lastComputeStatus="GPU "+lastGpuPasses+" / CPU "+lastCpuPasses+" geçiş • Tam "+lastGpuFull+" / Örnek "+lastGpuSamples+" • Termal: "+backend.thermal()+(backend.failed?" • CPU dönüşü: "+backend.reason:backend.reason.isEmpty()?"":" • "+backend.reason);}
                     progress.update((track==null?0:.25)+(track==null?1:.75)*(i+1.0)/total,(track==null?(r.restorationEnabled()?"Bulanıklık gideriliyor":"Çok kare hizalanıyor"):"Takipli kare işleniyor")+" • "+(i+1)+"/"+total);
                 }
                 verifyRawEnd(decoder,input);if(refInput!=null)verifyRawEnd(refDecoder,refInput);output.flush();

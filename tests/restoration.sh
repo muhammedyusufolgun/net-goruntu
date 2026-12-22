@@ -20,6 +20,11 @@ for name in ['wiener','rl','auto','wiener-compare','rl-compare','auto-compare','
     scale=2 if 'multiframe' in name else 1
     assert v['codec_name']=='h264' and (v['width'],v['height'])==(112*scale*(2 if 'compare' in name else 1),56*scale),(name,v['width'],v['height'])
     print('PASS',name,'12 indexed frames, geometry and MP4 timestamps')
+for name in ['large-rl','large-rl-compare']:
+    p=json.loads(subprocess.check_output([fp,'-v','error','-select_streams','v:0','-show_streams','-show_frames','-of','json',str(d/(name+'.mp4'))]))
+    v=p['streams'][0]
+    assert len(p['frames'])==3 and v['codec_name']=='h264' and (v['width'],v['height'])==(960*(2 if 'compare' in name else 1),540),name
+    print('PASS',name,'unchanged 2x geometry / all 3 source frames / H.264')
 for a,b in [('auto','strict'),('auto-compare','strict-compare')]:
     def frames(name):
         return subprocess.check_output(['ffmpeg','-v','error','-i',str(d/(name+'.mp4')),'-map','0:v:0','-f','rawvideo','-pix_fmt','yuv420p','-'])

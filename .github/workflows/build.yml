@@ -42,8 +42,14 @@ jobs:
           TMP="$RUNNER_TEMP/java-preflight"
           mkdir -p "$TMP/gen" "$TMP/classes"
           "$TOOLS/aapt2" compile --dir app/src/main/res -o "$TMP/resources.zip"
-          "$TOOLS/aapt2" link -I "$ANDROID_SDK_ROOT/platforms/android-35/android.jar" --manifest app/src/main/AndroidManifest.xml --java "$TMP/gen" --version-code 25 --version-name 4.2.0 -o "$TMP/base.apk" "$TMP/resources.zip"
+          "$TOOLS/aapt2" link -I "$ANDROID_SDK_ROOT/platforms/android-35/android.jar" --manifest app/src/main/AndroidManifest.xml --java "$TMP/gen" --version-code 26 --version-name 4.3.0 -o "$TMP/base.apk" "$TMP/resources.zip"
           javac -encoding UTF-8 -source 8 -target 8 -classpath "$ANDROID_SDK_ROOT/platforms/android-35/android.jar" -d "$TMP/classes" $(find app/src/main/java "$TMP/gen" -name '*.java')
+      - name: Offline UI and manifest regression
+        run: |
+          ! grep -q 'android.permission.INTERNET' app/src/main/AndroidManifest.xml
+          ! grep -qE 'PagePreviewActivity|YoutubePreviewActivity' app/src/main/AndroidManifest.xml
+          ! grep -qE 'pickLink|importLink|LinkSource' app/src/main/java/com/olgunteknoloji/netgoruntu/MainActivity.java
+          for f in LinkSource YoutubeLink PagePreviewActivity YoutubePreviewActivity; do test ! -e "app/src/main/java/com/olgunteknoloji/netgoruntu/$f.java"; done
       - name: Host video processing smoke test
         run: |
           if ! command -v ffmpeg >/dev/null; then sudo apt-get update && sudo apt-get install -y ffmpeg; fi
@@ -53,7 +59,6 @@ jobs:
           tests/timing.sh
           tests/temporal.sh
           tests/upgrade.sh
-          tests/link-source.sh
           tests/restoration.sh
           tests/gpu.sh
       - name: Build native codecs

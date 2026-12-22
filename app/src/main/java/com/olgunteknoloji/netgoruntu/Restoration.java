@@ -10,7 +10,7 @@ import java.util.concurrent.*;
  */
 strictfp final class Restoration {
     static final int WIENER=1<<28, RL=1<<29, AUTO=WIENER|RL, MASK=AUTO;
-    static final String MODEL="bounded_wiener_rl_psf_q10_v2";
+    static final String MODEL="bounded_wiener_rl_psf_q10_v3";
     static final int RL_MAX_PIXELS=300_000, TILE=256, FREQ=128;
     // Independent tiles write disjoint output coordinates; fixed bounded CPU workers.
     private static final ExecutorService POOL=Executors.newFixedThreadPool(2,r->{Thread t=new Thread(r,"netgoruntu-wiener");t.setDaemon(true);return t;});
@@ -18,14 +18,20 @@ strictfp final class Restoration {
     static boolean enabled(int flags,int strength){return mode(flags)!=0&&strength>0;}
     static String label(int flags){int m=mode(flags);return m==AUTO?"Otomatik":m==WIENER?"Wiener":m==RL?"Richardson–Lucy":"Standart";}
     static int cycle(int flags){int m=mode(flags),next=m==0?AUTO:m==AUTO?WIENER:m==WIENER?RL:0;return (flags&~MASK)|next;}
+    // Resolve from actual reconstructed ROI dimensions, not source resolution or view zoom.
+    static int effectiveMode(int requested,long processedPixels){
+        int m=mode(requested);return processedPixels>RL_MAX_PIXELS&&(m==RL||m==AUTO)?WIENER:m;
+    }
     static int iterations(int strength){return 4+(int)Math.round(Math.max(0,Math.min(100,strength))*.10);}
     static double lambda(int strength,int noise,boolean two){
         return .012+.040*(1-Math.max(0,Math.min(100,strength))/100.0)+.0015*Math.max(0,noise)+(two?.012:0);
     }
     static final class Stats {
-        int wiener,rl,skipped;long changed;String backendSummary="",backendTsv="—\t0\t0\t0\t0\t0\tfalse\t\t\tBilinmiyor";
+        int wiener,rl,skipped,requestedMode,effectiveMode;long changed,processedPixels;String backendSummary="",backendTsv="—\t0\t0\t0\t0\t0\tfalse\t\t\tBilinmiyor";
         void merge(Stats s){wiener+=s.wiener;rl+=s.rl;skipped+=s.skipped;changed+=s.changed;}
-        String summary(){return "Kurtarma: Wiener "+wiener+" • R–L "+rl+" • Korunan "+skipped+" • "+changed+" luma"+(backendSummary.isEmpty()?"":" • "+backendSummary);}
+        boolean areaFallback(){return requestedMode!=effectiveMode&&effectiveMode==WIENER;}
+        String areaDecision(){return areaFallback()?label(requestedMode)+" → Wiener ("+processedPixels+" px; alan sınırı)":label(effectiveMode);}
+        String summary(){return "Kurtarma: "+areaDecision()+" • Wiener "+wiener+" • R–L "+rl+" • Korunan "+skipped+" • "+changed+" luma"+(backendSummary.isEmpty()?"":" • "+backendSummary);}
     }
     static final class Output {final byte[] pixels;final Stats stats;Output(byte[] pixels,Stats stats){this.pixels=pixels;this.stats=stats;}}
     static float clamp(float x,float lo,float hi){return Math.max(lo,Math.min(hi,x));}
@@ -187,9 +193,10 @@ strictfp final class Restoration {
         if(!enabled(flags,strength))return new Output(source,stats);
         int l=clamp(roi.l*scale,0,w-1),t=clamp(roi.t*scale,0,h-1),r=clamp(roi.r*scale,l+1,w),b=clamp(roi.b*scale,t+1,h);
         long area=(long)(r-l)*(b-t);Plan plan=new Plan(flags,scale,strength,noise);
-        if(mode==RL&&area>RL_MAX_PIXELS)throw new java.io.IOException("Richardson–Lucy için daha küçük alan seçin (en fazla 300.000 işlenen piksel) veya Wiener kullanın.");
-        // Auto compares both on a bounded ROI; large regions use Wiener only.
-        if(mode==AUTO&&area>RL_MAX_PIXELS)mode=WIENER;
+        // The chosen optical model is preserved in the recipe. A large processed
+        // ROI is safely resolved to bounded Wiener in preview, playback and export.
+        // Do not trim the image, silently lower sampling, or fail a usable frame.
+        stats.requestedMode=mode;stats.processedPixels=area;mode=effectiveMode(mode,area);stats.effectiveMode=mode;
         byte[] dest=source.clone();
         if(mode!=WIENER){applyPatch(source,dest,w,h,l,t,r-l,b-t,mode,plan,stats,check,session);}
         else if(area<=RL_MAX_PIXELS||Runtime.getRuntime().availableProcessors()<2||session!=null&&session.active()){

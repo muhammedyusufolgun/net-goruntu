@@ -56,7 +56,21 @@ public final class RestorationTest {
         Restoration.Output tiled=Restoration.restore(big,bw,bh,TemporalFusion.Area.full(bw,bh),Restoration.AUTO|DetailMode.HORIZONTAL|DetailMode.BLUR5,1,80,4,()->{});
         require(tiled.stats.rl==0&&tiled.stats.wiener>0&&tiled.stats.wiener+tiled.stats.skipped==6,"automatic large ROI CPU policy");
         require(Arrays.equals(tiled.pixels,Restoration.restore(big,bw,bh,TemporalFusion.Area.full(bw,bh),Restoration.WIENER|DetailMode.HORIZONTAL|DetailMode.BLUR5,1,80,4,()->{}).pixels),"parallel tile nondeterminism");
-        boolean limit=false;try{Restoration.restore(big,bw,bh,TemporalFusion.Area.full(bw,bh),Restoration.RL,1,80,0,()->{});}catch(IOException expected){limit=true;}require(limit,"RL area guard missing");
+        // Large manual R-L must produce the same deterministic pixels as bounded Wiener.
+        Restoration.Output manual=Restoration.restore(big,bw,bh,TemporalFusion.Area.full(bw,bh),Restoration.RL|DetailMode.HORIZONTAL|DetailMode.BLUR5,1,80,4,()->{});
+        require(manual.stats.requestedMode==Restoration.RL&&manual.stats.effectiveMode==Restoration.WIENER&&manual.stats.areaFallback()&&manual.stats.processedPixels==307200,"manual area fallback missing");
+        require(Arrays.equals(manual.pixels,tiled.pixels)&&manual.stats.summary().contains("→ Wiener"),"manual fallback differs from automatic policy or hidden");
+        require(Restoration.effectiveMode(Restoration.RL,300000)==Restoration.RL&&Restoration.effectiveMode(Restoration.RL,300001)==Restoration.WIENER&&Restoration.effectiveMode(Restoration.AUTO,518400)==Restoration.WIENER,"boundary policy");
+        int sw=480,sh=270;byte[] source=new byte[TemporalFusion.size(sw,sh)];Arrays.fill(source,sw*sh,source.length,(byte)128);
+        for(int y=0;y<sh;y++)for(int x=0;x<sw;x++)source[y*sw+x]=(byte)(110+Math.round(45*Math.sin(x*.18)+25*Math.cos(y*.12)));
+        byte[] grid=SuperResolution.upscale(source,sw,sh),unchanged=grid.clone();
+        Restoration.Output over=Restoration.restore(grid,sw*2,sh*2,TemporalFusion.Area.full(sw,sh),Restoration.RL|DetailMode.HORIZONTAL|DetailMode.BLUR5,2,80,4,()->{});
+        require(over.stats.areaFallback()&&over.stats.processedPixels==518400&&over.stats.rl==0&&over.stats.wiener>0&&over.pixels.length==grid.length,"exact 480x270 2x fallback");
+        require(Arrays.equals(grid,unchanged),"2x original overwritten");
+        TemporalFusion.Area small=new TemporalFusion.Area(24,20,136,76);
+        Restoration.Output smallResult=Restoration.restore(grid,sw*2,sh*2,small,Restoration.RL|DetailMode.HORIZONTAL|DetailMode.BLUR5,2,80,4,()->{});
+        require(!smallResult.stats.areaFallback()&&smallResult.stats.effectiveMode==Restoration.RL&&smallResult.stats.processedPixels==25088,"small 2x ROI must retain R-L");
+        System.out.println("PASS 480x270 to 960x540 manual Richardson-Lucy area fallback, unchanged original, and small-ROI R-L retention.");
         System.out.println("PASS source immutability, ROI/chroma isolation, deterministic output, flat field, zero strength, bounded parallel CPU and large ROI policy.");
     }
     static Recipe recipe(int flags){return new Recipe(0,0,0,100,4,false,false,false,0,new RectF(ROI.l/(float)W,ROI.t/(float)H,ROI.r/(float)W,ROI.b/(float)H),Collections.emptyList(),0,N-1,false,1,DetailMode.DETAIL|DetailMode.HORIZONTAL|DetailMode.BLUR7|flags);}
@@ -118,8 +132,34 @@ public final class RestorationTest {
         require(Arrays.equals(original,Files.readAllBytes(src.toPath())),"source changed");
         System.out.println("PASS Wiener, Richardson–Lucy and automatic preview, processed MP4 and reference comparison audit.");
     }
+    /** End-to-end regression for the reported 480x270, 2x, 15-frame-window R-L configuration.
+     * Short fixture exercises the truncated window at clip boundaries, not synthesized frames. */
+    static void largeVideo(File dir,File ffmpeg,File ffprobe)throws Exception{
+        int w=480,h=270,n=3;byte[] input=new byte[TemporalFusion.size(w,h)];Arrays.fill(input,w*h,input.length,(byte)128);
+        for(int y=0;y<h;y++)for(int x=0;x<w;x++)input[y*w+x]=(byte)(110+Math.round(45*Math.sin(x*.16)+25*Math.cos(y*.13)));
+        File source=new File(dir,"large-rl-source.mkv"),idx=new File(dir,"large-rl-index.bin"),diag=new File(dir,"large-rl.log");
+        try(OutputStream out=new BufferedOutputStream(new FileOutputStream(source))){TemporalMatroska mux=new TemporalMatroska(out,w,h,1,15);for(int i=0;i<n;i++)mux.frame(i*667L,input);}
+        try(DataOutputStream out=new DataOutputStream(new FileOutputStream(idx))){for(int i=0;i<n;i++){double ts=i*.0667;out.writeDouble(ts);out.writeDouble(ts);out.writeLong(-1);out.writeBoolean(true);out.writeChar('I');out.writeInt(i);}}
+        byte[] before=Files.readAllBytes(source.toPath());FfEngine e=new FfEngine(ffmpeg,ffprobe);e.begin();FfEngine.Meta meta=new FfEngine.Meta();meta.fps=15;meta.start=0;meta.width=w;meta.height=h;meta.container="matroska";
+        int flags=Restoration.RL|DetailMode.DETAIL|DetailMode.HORIZONTAL|DetailMode.BLUR5|TemporalFusion.FLAG|TemporalFusion.WINDOW15|SuperResolution.FLAG;
+        Recipe r=new Recipe(0,0,0,80,4,false,false,false,0,null,Collections.emptyList(),0,n-1,false,1,flags).withComputeMode(ComputeBackend.CPU);
+        require(r.temporalWindow()==15&&r.sampleScale()==2,"reported settings not tested");
+        File raw=new File(dir,"large-rl.yuv");
+        String summary=e.temporalFrame(source,meta,r,1,n,w,h,raw,diag);
+        require(summary.contains("→ Wiener (518400 px")&&raw.length()==TemporalFusion.size(w*2,h*2),"large preview not recovered:"+summary);
+        e.temporalPreview(raw,w*2,h*2,r.graph(false,false,false),new File(dir,"large-rl.png"),diag);
+        for(boolean compare:new boolean[]{false,true}){
+            String name="large-rl"+(compare?"-compare":"");File audit=new File(dir,name+".tsv");
+            e.temporalTranscode(source,meta,r,false,compare,w,h,idx,new File(dir,name+".mp4"),diag,audit,(f,l)->{});
+            require(e.lastRestorationAreaFallbackFrames==n,"fallback count");
+            List<String> rows=Files.readAllLines(audit.toPath());require(rows.size()==n+1&&rows.get(0).contains("restoration_area_fallback"),"fallback audit missing");
+            for(int i=1;i<rows.size();i++){String[] fields=rows.get(i).split("\\t",-1);require(fields[29].equals("Richardson–Lucy")&&fields[30].equals("Wiener")&&fields[31].equals("518400")&&fields[32].equals("true")&&fields[16].equals("0"),"incorrect area decision "+rows.get(i));}
+        }
+        require(Arrays.equals(before,Files.readAllBytes(source.toPath())),"large source changed");
+        System.out.println("PASS reported 2x R-L configuration preview, 3-frame filtered MP4, comparison MP4 and per-frame fallback audit.");
+    }
     public static void main(String[] args)throws Exception{
         restoration();
-        if(args.length==3)video(new File(args[0]),new File(args[1]),new File(args[2]));
+        if(args.length==3){video(new File(args[0]),new File(args[1]),new File(args[2]));largeVideo(new File(args[0]),new File(args[1]),new File(args[2]));}
     }
 }
