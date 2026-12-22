@@ -91,6 +91,25 @@ public final class RestorationTest {
             List<String> rows=Files.readAllLines(audit.toPath());require(rows.size()==N+1,"multi log");
             for(int i=1;i<rows.size();i++){String[] f=rows.get(i).split("\t");require(Integer.parseInt(f[15])+Integer.parseInt(f[16])>=1&&Long.parseLong(f[18])>0,"2x + advanced restoration missing");}
         }
+        // Exercise strict GPU through the same preview and MP4 path used by Android.
+        FfEngine ge=new FfEngine(ffmpeg,ffprobe,()->new ComputeBackend.Device(){
+            public String description(){return "exact test device";}
+            public int[] axis(int[] a,int[] k,int w,int h,int dx,int dy)throws Exception{return ComputeBackend.cpu(a,k,w,h,dx,dy,()->{});}
+            public void close(){}
+        });
+        ge.begin();Recipe strict=recipe(Restoration.AUTO).withComputeMode(ComputeBackend.GPU_FULL).withTiming(1,0).alignCrop(W,H);
+        require(strict.computeMode==ComputeBackend.GPU_FULL&&strict.withViewport(null).computeMode==ComputeBackend.GPU_FULL&&strict.withHdLimit().computeMode==ComputeBackend.GPU_FULL&&ComputeBackend.validationPolicy(strict.computeMode).contains("every_gpu_pass_full"),"strict recipe lost");
+        File strictRaw=new File(dir,"strict.yuv");
+        String summary=ge.temporalFrame(src,m,strict,5,N,W,H,strictRaw,diag);
+        require(summary.contains("Tam ")&&Arrays.equals(Files.readAllBytes(strictRaw.toPath()),Files.readAllBytes(new File(dir,"auto.yuv").toPath())),"strict preview differs");
+        for(boolean comparison:new boolean[]{false,true}){
+            String name="strict"+(comparison?"-compare":"");File audit=new File(dir,name+".tsv");
+            ge.temporalTranscode(src,m,strict,false,comparison,W,H,idx,new File(dir,name+".mp4"),diag,audit,(f,l)->{});
+            require(ge.lastGpuPasses>0&&ge.lastGpuFull==ge.lastGpuPasses&&ge.lastGpuSamples==0&&ge.lastGpuDiscarded==0,"strict export counters");
+            List<String> rows=Files.readAllLines(audit.toPath());require(rows.size()==N+1,"strict audit rows");
+            for(int i=1;i<rows.size();i++){String[] f=rows.get(i).split("\t");require("GPU".equals(f[19])&&Integer.parseInt(f[21])>0&&f[21].equals(f[22])&&"0".equals(f[23])&&"0".equals(f[24])&&"false".equals(f[25]),"strict audit data");}
+        }
+        System.out.println("PASS strict GPU full checks through preview, processed MP4 and comparison audit.");
         require(Arrays.equals(original,Files.readAllBytes(src.toPath())),"source changed");
         System.out.println("PASS Wiener, Richardson–Lucy and automatic preview, processed MP4 and reference comparison audit.");
     }

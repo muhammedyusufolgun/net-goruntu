@@ -1,12 +1,18 @@
 package com.olgunteknoloji.netgoruntu;
 
 import java.util.Arrays;
+import java.util.Locale;
+import java.util.ArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Bounded, signed integer convolution shared by CPU and GLES 3.1. */
 strictfp final class ComputeBackend {
-    static final int AUTO=0, CPU=1, GPU=2, Q=1024, MIN_GPU_PIXELS=16384;
-    static String label(int mode){return mode==CPU?"CPU":mode==GPU?"GPU":"Otomatik";}
+    static final int AUTO=0, CPU=1, GPU=2, GPU_FULL=3, Q=1024, MIN_GPU_PIXELS=16384;
+    static String label(int mode){return mode==CPU?"CPU":mode==GPU?"GPU":mode==GPU_FULL?"GPU / Tam kontrol":"Otomatik";}
+    static int cycle(int mode){return (mode+1)%4;}
+    static String validationPolicy(int mode){
+        return mode==CPU?"cpu_only":mode==GPU_FULL?"startup_exact_selftest; every_gpu_pass_full; failed_frame_recomputed_on_cpu":"startup_exact_selftest; first_and_every_16th_pass_full; other_passes_68_samples; failed_frame_recomputed_on_cpu";
+    }
     static final String SHADER="#version 310 es\n"
         +"precision highp int;\nlayout(local_size_x=128) in;\n"
         +"layout(std430,binding=0) readonly buffer InData { int src[]; };\n"
@@ -67,6 +73,82 @@ strictfp final class ComputeBackend {
         }
         return true;
     }
+    private static final int[][] DIRECTIONS={{1,0},{0,1},{1,1},{1,-1}};
+    private static int[] fixture(int w,int h){int[] a=new int[w*h];for(int i=0;i<a.length;i++)a[i]=(int)(((long)i*7919)%120001)-60000;return a;}
+    private static int[] testKernel(int taps){int[] k=new int[taps];for(int i=0;i<taps;i++)k[i]=(i%5-2)*73;return k;}
+    private static long median(long[] a){long[] copy=a.clone();Arrays.sort(copy);return copy.length%2==0?copy[copy.length/2-1]+(copy[copy.length/2]-copy[copy.length/2-1])/2:copy[copy.length/2];}
+    static boolean preferGpu(long cpuNs,long gpuNs){
+        // A margin avoids swapping processors on timing jitter.
+        return cpuNs>0&&gpuNs>0&&gpuNs<=cpuNs*.85;
+    }
+    static String ms(long ns){return ns<0?"—":String.format(Locale.US,"%.2f ms",ns/1e6);}
+    static final class Measure {
+        final int size,taps,checks;final long cpuNs,gpuNs;
+        Measure(int size,int taps,long cpuNs,long gpuNs,int checks){this.size=size;this.taps=taps;this.cpuNs=cpuNs;this.gpuNs=gpuNs;this.checks=checks;}
+        String summary(){return size+"×"+size+" / "+taps+" tap • CPU "+ms(cpuNs)+" • GPU "+ms(gpuNs)+(gpuNs>0?" • "+String.format(Locale.US,"%.2f×",cpuNs/(double)gpuNs):"")+(checks>0?" • "+checks+" tam eşleşme":"");}
+    }
+    interface DiagnosticProgress {void update(double fraction,String label);}
+    static final class Diagnostic {
+        final ArrayList<Measure> rows=new ArrayList<>();String renderer="",reason="";long setupNs=-1;boolean available;
+        String summary(){
+            StringBuilder b=new StringBuilder(available?"GPU doğrulaması: BAŞARILI":"GPU doğrulaması: CPU tercih edilmeli");
+            if(!renderer.isEmpty())b.append("\n").append(renderer);
+            if(setupNs>=0)b.append("\nGPU hazırlık ve öz test: ").append(ms(setupNs));
+            if(!reason.isEmpty())b.append("\n").append(reason);
+            b.append("\n\nMedyan çekirdek süresi (GPU aktarımı dahil):");
+            for(Measure m:rows)b.append("\n").append(m.summary());
+            b.append("\n\nOtomatik: küçük alanda CPU; diğerlerinde ölçümde GPU süresi CPU’dan en az %15 düşükse GPU seçilir. Bu kısa sentetik test tüm video hızını, termal kararlılığı veya plaka okunabilirliğini garanti etmez.");
+            return b.toString();
+        }
+    }
+    static void selfTest(Device device,TemporalFusion.Check check)throws Exception{
+        int w=37,h=19;int[] a=fixture(w,h),k=testKernel(31);safe(a,k);
+        for(int[] d:DIRECTIONS){
+            check.check();int[] out=device.axis(a,k,w,h,d[0],d[1]);check.check();
+            if(!verify(a,k,w,h,d[0],d[1],out,true,check))throw new Failure("GPU öz test eşleşmedi");
+        }
+    }
+    static Measure measure(Device device,int size,int taps,TemporalFusion.Check check)throws Exception{
+        int[] a=fixture(size,size),k=testKernel(taps);safe(a,k);
+        long[] cpuTimes=new long[4],gpuTimes=new long[4];
+        // Warmup per backend. Verify warmup too; do not accept a corrupted result.
+        int[] expected=cpu(a,k,size,size,1,0,check);
+        if(device!=null){check.check();if(!Arrays.equals(expected,device.axis(a,k,size,size,1,0)))throw new Failure("GPU ısınma testi eşleşmedi");}
+        // Measure four orientations, alternating CPU/GPU order to reduce warmup bias.
+        // Each timed GPU result is compared in full after timing (including transfer).
+        for(int i=0;i<DIRECTIONS.length;i++){
+            int dx=DIRECTIONS[i][0],dy=DIRECTIONS[i][1];check.check();
+            int[] actual=null;long start;
+            if(device!=null&&i%2==1){start=System.nanoTime();actual=device.axis(a,k,size,size,dx,dy);gpuTimes[i]=Math.max(1,System.nanoTime()-start);check.check();}
+            start=System.nanoTime();expected=cpu(a,k,size,size,dx,dy,check);cpuTimes[i]=Math.max(1,System.nanoTime()-start);
+            if(device!=null&&i%2==0){check.check();start=System.nanoTime();actual=device.axis(a,k,size,size,dx,dy);gpuTimes[i]=Math.max(1,System.nanoTime()-start);check.check();}
+            if(device!=null&&!Arrays.equals(expected,actual))throw new Failure("GPU ölçüm eşleşmedi: "+size+"×"+size+" / yön "+i);
+        }
+        return new Measure(size,taps,median(cpuTimes),device==null?-1:median(gpuTimes),device==null?0:5);
+    }
+    static Diagnostic diagnose(Factory factory,TemporalFusion.Check check,DiagnosticProgress progress)throws Exception{
+        Diagnostic result=new Diagnostic();Device d=null;
+        try{
+            progress.update(0,"GPU desteği denetleniyor");check.check();
+            if(factory!=null){
+                long start=System.nanoTime();
+                try{d=factory.open();result.renderer=clean(d.description());selfTest(d,check);result.setupNs=System.nanoTime()-start;result.available=true;}
+                catch(Exception|LinkageError e){check.check();result.reason=clean(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage());closeDevice(d);d=null;}
+            }else result.reason="GPU erişimi yok";
+            int[] sizes={64,128,256,256},taps={31,31,31,7};
+            for(int i=0;i<sizes.length;i++){
+                check.check();progress.update((i+1)/5.0,"Cihaz testi "+sizes[i]+"×"+sizes[i]+" • "+taps[i]+" tap");
+                try{result.rows.add(measure(d,sizes[i],taps[i],check));}
+                catch(Exception|LinkageError e){
+                    check.check();if(d==null)throw e;
+                    result.available=false;result.reason=clean(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage());
+                    closeDevice(d);d=null;result.rows.add(measure(null,sizes[i],taps[i],check));
+                }
+            }
+            check.check();progress.update(1,"Cihaz testi tamamlandı");return result;
+        }finally{closeDevice(d);}
+    }
+    private static void closeDevice(Device d){if(d!=null)try{d.close();}catch(RuntimeException|LinkageError ignored){}}
     static final class Failure extends Exception {Failure(String message){super(message);}}
     static final class Session implements AutoCloseable {
         final int requested; final Factory factory;
@@ -83,22 +165,12 @@ strictfp final class ComputeBackend {
             check.check();
             try{
                 device=factory.open();renderer=clean(device.description());
-                int w=37,h=19;int[] a=new int[w*h],k=new int[31];
-                for(int i=0;i<a.length;i++)a[i]=((i*7919)%120001)-60000;
-                for(int i=0;i<k.length;i++)k[i]=(i%5-2)*73;
-                safe(a,k);
-                for(int[] d:new int[][]{{1,0},{0,1},{1,1},{1,-1}}){
-                    int[] out=device.axis(a,k,w,h,d[0],d[1]);
-                    if(!verify(a,k,w,h,d[0],d[1],out,true,()->{}))throw new IllegalStateException("GPU öz test eşleşmedi");
-                }
+                selfTest(device,check);
                 if(requested==AUTO){
-                    int bw=256,bh=256;int[] bench=new int[bw*bh];
-                    for(int i=0;i<bench.length;i++)bench[i]=((i*7919)%120001)-60000;
-                    long start=System.nanoTime();int[] expected=cpu(bench,k,bw,bh,1,0,()->{});long cpuNs=System.nanoTime()-start;
-                    device.axis(bench,k,bw,bh,1,0); // warm up shader and transfers
-                    start=System.nanoTime();int[] measured=device.axis(bench,k,bw,bh,1,0);long gpuNs=System.nanoTime()-start;
-                    if(!Arrays.equals(expected,measured))throw new IllegalStateException("GPU ölçüm eşleşmedi");
-                    if(gpuNs>=cpuNs){reason="GPU ölçümde daha hızlı değil";close();}
+                    int size=area<65536?128:256;
+                    Measure m=measure(device,size,31,check);
+                    reason=m.summary();
+                    if(!preferGpu(m.cpuNs,m.gpuNs)){reason="CPU seçildi (GPU hız farkı yetersiz) • "+reason;close();}
                 }
             }catch(Exception|LinkageError e){failed=true;reason=clean(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage());close();}
             check.check();
@@ -108,15 +180,15 @@ strictfp final class ComputeBackend {
             if(device==null){cpu.incrementAndGet();return cpu(a,k,w,h,dx,dy,check);}
             check.check();int[] out;
             try{out=device.axis(a,k,w,h,dx,dy);}catch(Exception|LinkageError e){throw new Failure("GPU işlem hatası: "+clean(e.getMessage()));}
-            check.check();boolean exhaustive=(sequence++%16)==0;
+            check.check();boolean exhaustive=(sequence++%16)==0||requested==GPU_FULL;
             if(!verify(a,k,w,h,dx,dy,out,exhaustive,check))throw new Failure("GPU/CPU doğrulama uyuşmazlığı");
             gpu.incrementAndGet();if(exhaustive)full.incrementAndGet();else sample.incrementAndGet();
             return out;
         }
         String actual(){return gpu.get()>0?(cpu.get()>0?"GPU+CPU":"GPU"):cpu.get()>0?"CPU":"—";}
-        String summary(){return "İşlemci: "+actual()+" • GPU "+gpu+" / CPU "+cpu+" geçiş"+(failed?" • CPU dönüşü: "+reason:reason.isEmpty()?"":" • "+reason);}
+        String summary(){return "İşlemci: "+actual()+" • GPU "+gpu+" / CPU "+cpu+" geçiş • Tam "+full+" / Örnek "+sample+(failed?" • CPU dönüşü: "+reason:reason.isEmpty()?"":" • "+reason);}
         String tsv(){return actual()+"\t"+cpu+"\t"+gpu+"\t"+full+"\t"+sample+"\t"+discarded+"\t"+failed+"\t"+renderer+"\t"+reason;}
-        public void close(){if(device!=null){try{device.close();}catch(RuntimeException|LinkageError ignored){}finally{device=null;}}}
+        public void close(){closeDevice(device);device=null;}
     }
     static void axis(float[] in,float[] out,int w,int h,float[] kernel,int dx,int dy,TemporalFusion.Check check,Session session)throws Exception{
         check.check();int[] a=quant(in),k=weights(kernel);safe(a,k);

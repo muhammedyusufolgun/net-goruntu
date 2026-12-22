@@ -29,7 +29,7 @@ public final class MainActivity extends Activity {
     final LinkedHashMap<Integer,Button> goalButtons=new LinkedHashMap<>();
     final LinkedHashMap<Integer,LinearLayout> goalPanels=new LinkedHashMap<>();
     final ArrayList<Button> blurButtons=new ArrayList<>(),diagonalButtons=new ArrayList<>(),windowButtons=new ArrayList<>(),pixelButtons=new ArrayList<>(),groupActions=new ArrayList<>(),restoreButtons=new ArrayList<>(),computeButtons=new ArrayList<>();
-    int trackAnchor=-1;final ArrayList<Button> trackButtons=new ArrayList<>();int selectedGoal=AnalysisPreset.NONE;TextView goalStatus;Button manualGoal,resetFilterButton;
+    int trackAnchor=-1;final ArrayList<Button> trackButtons=new ArrayList<>();int selectedGoal=AnalysisPreset.NONE;TextView goalStatus;Button manualGoal,resetFilterButton,deviceTestButton;String lastDeviceReport="";
     final Runnable previewTask=this::runPreview;
     int filterResumeMs=-1;
     final Runnable filterRestart=this::restartFilteredPlayback;
@@ -159,9 +159,10 @@ public final class MainActivity extends Activity {
             .setMessage("Otomatik: küçük alanda Wiener ve Richardson–Lucy yöntemlerini kaynakla tutarlılık üzerinden karşılaştırır. Büyük alanda Wiener kullanır. Wiener: düzenlileştirilmiş frekans filtresi. Richardson–Lucy: yinelemeli bulanıklık giderme (en çok 300.000 işlenen piksel). Yöntemler plaka karakteri üretmez; sonuç bir tanıma doğrulaması değildir. Gerekirse daha küçük alan seçin veya Netlik değerini azaltın.")
             .setPositiveButton("Tamam",null).show();return true;});
         restoreButtons.add(b);add(p,b,38);space(p,5);
-        Button compute=button("İşlemci: Otomatik",false,()->{if(!busy){computeMode=(computeMode+1)%3;updateProfiles();requestPreview(false,true);}});
+        Button compute=button("İşlemci: Otomatik",false,()->{if(!busy){computeMode=ComputeBackend.cycle(computeMode);updateProfiles();requestPreview(false,true);}});
+        compute.setMaxLines(1);compute.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,TypedValue.COMPLEX_UNIT_SP);
         compute.setOnLongClickListener(v->{new AlertDialog.Builder(this).setTitle("İşlemci seçimi")
-            .setMessage("Kurtarma yönteminin konvolüsyon geçişleri için: Otomatik, küçük alanlarda CPU kullanır; diğerlerinde destek varsa GPU dener. CPU her zaman yerel referanstır. GPU, OpenGL ES 3.1 desteğini ve tam sayı öz testini gerektirir. Doğrulama hatasında ilgili kare CPU ile yeniden işlenir. Diğer filtreler CPU'da kalır. Hız artışı cihaza bağlıdır.")
+            .setMessage("Otomatik: küçük alanlarda CPU; büyük alanlarda dört yönlü ölçümde GPU süresi CPU'dan en az %15 düşükse GPU. CPU: yalnız referans hesaplama. GPU: örneklemeli doğrulama. GPU / Tam kontrol: her geçişte bütün sonuçları CPU ile birebir karşılaştırır; daha yavaş olabilir. Hata halinde ilgili kare CPU ile baştan işlenir. Yalnız optik kurtarma geçişlerini etkiler.")
             .setPositiveButton("Tamam",null).show();return true;});
         computeButtons.add(compute);add(p,compute,38);space(p,5);
     }
@@ -226,6 +227,9 @@ public final class MainActivity extends Activity {
         add(filters,manual,-2);
         effective=text("Filtre yok",11,MUTED,false);add(filters,effective,-2);space(filters,5);
         resetFilterButton=button("Filtreleri sıfırla",false,this::resetFilters);add(filters,resetFilterButton,38);
+        space(filters,5);deviceTestButton=button("Cihaz testi (CPU / GPU)",false,this::runDeviceTest);
+        deviceTestButton.setOnLongClickListener(v->{if(!busy){if(lastDeviceReport.isEmpty())runDeviceTest();else showDeviceReport(lastDeviceReport);}return true;});
+        add(filters,deviceTestButton,38);
         return filters;
     }
     LinearLayout buildTiming(){
@@ -361,7 +365,7 @@ public final class MainActivity extends Activity {
         open.setEnabled(!busy);open.setAlpha(busy?.45f:1);cancel.setEnabled(busy);cancel.setVisibility(busy?View.VISIBLE:View.INVISIBLE);timeline.setEnabled(ok);
         for(SeekBar s:new SeekBar[]{bright,contrast,gamma,sharp,noise})s.setEnabled(!busy);
         for(Button b:profileButtons.keySet()){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
-        for(Button b:new Button[]{slowButton,fpsDown,fpsUp,manualGoal,resetFilterButton}){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
+        for(Button b:new Button[]{slowButton,fpsDown,fpsUp,manualGoal,resetFilterButton,deviceTestButton}){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
         for(Button b:goalButtons.values()){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
         for(Button b:windowButtons){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
         for(Button b:diagonalButtons){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
@@ -370,6 +374,21 @@ public final class MainActivity extends Activity {
         for(Button b:blurButtons){b.setEnabled(!busy);b.setAlpha(busy?.55f:1);}
         for(Button b:groupActions){b.setEnabled(ok);b.setAlpha(ok?1:.45f);}
         refreshPlayAppearance();
+    }
+    void showDeviceReport(String report){
+        new AlertDialog.Builder(this).setTitle("Cihaz testi sonucu").setMessage(report)
+            .setNeutralButton("Sonucu kopyala",(d,q)->{
+                android.content.ClipboardManager cb=(android.content.ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
+                if(cb!=null){cb.setPrimaryClip(ClipData.newPlainText("Net Görüntü cihaz testi",report));Toast.makeText(this,"Test sonucu kopyalandı.",Toast.LENGTH_SHORT).show();}
+            }).setPositiveButton("Tamam",null).show();
+    }
+    void runDeviceTest(){
+        if(busy)return;start("Cihaz testi hazırlanıyor…");
+        work.execute(()->{try{
+            ComputeBackend.Diagnostic result=ComputeBackend.diagnose(AndroidGpu::open,engine::check,this::report);
+            String summary="Net Görüntü "+EvidenceCase.VERSION+"\n"+Build.MANUFACTURER+" "+Build.MODEL+" • Android "+Build.VERSION.RELEASE+" (API "+Build.VERSION.SDK_INT+")\n\n"+result.summary();
+            postUi(()->{lastDeviceReport=summary;finish(result.available?"GPU testi başarılı":"CPU kullanılabilir • GPU seçilmedi");showDeviceReport(summary);if(loaded)requestPreview(false,false);});
+        }catch(Exception|OutOfMemoryError e){postUi(()->{if(engine.cancelled)finish("Cihaz testi iptal edildi");else fail(e instanceof Exception?(Exception)e:new IOException("Cihaz testi bellek sınırı"));if(loaded)requestPreview(false,false);});}});
     }
     void start(String name){
         cancelTimingRestart();cancelFilterRestart();viewer.cancelPerspective();stopPlayback();playRequested=false;revision++;ui.removeCallbacks(previewTask);previewEngine.cancel();engine.begin();busy=true;progressLast=0;progress.setIndeterminate(true);percent.setText("…");progressLabel.setText(name);controls();
@@ -684,7 +703,7 @@ public final class MainActivity extends Activity {
                     int decodedFrames=engine.verifyOutput(output,in.total,new File(in.ec.dir,name+"-metadata.json"),in.ec.diagnostic,(f,l)->report(.9,l));
                     JSONObject details=new JSONObject().put("recipe",r.json()).put("presentation_mask_applied",presentation).put("analysis_frame_zero_based",in.frame).put("ffmpeg_command",new JSONArray(command)).put("decoded_frames",decodedFrames);
                     if(r.temporalEnabled())details.put("temporal_log",temporalAudit.getName()).put("temporal_log_digest",EvidenceCase.digest(temporalAudit,engine,null));
-                    if(r.restorationEnabled())details.put("restoration_compute_summary",engine.lastComputeStatus).put("restoration_gpu_passes",engine.lastGpuPasses).put("restoration_cpu_passes",engine.lastCpuPasses);
+                    if(r.restorationEnabled())details.put("restoration_compute_summary",engine.lastComputeStatus).put("restoration_gpu_passes",engine.lastGpuPasses).put("restoration_cpu_passes",engine.lastCpuPasses).put("restoration_gpu_full_checks",engine.lastGpuFull).put("restoration_gpu_sample_checks",engine.lastGpuSamples).put("restoration_gpu_discarded_passes",engine.lastGpuDiscarded);
                     if(r.trackingEnabled())details.put("tracking_valid_frames",engine.lastTrackValid).put("tracking_held_frames",in.total-engine.lastTrackValid);
                     in.ec.append(targetMode==2?"MP4_COMPARISON_PREPARED":targetMode==0?"MP4_REFERENCE_PREPARED":"MP4_PREPARED",details);
                     preparedFiles[cacheSlot]=output;preparedKeys[cacheSlot]=key;preparedDetails[cacheSlot]=details;

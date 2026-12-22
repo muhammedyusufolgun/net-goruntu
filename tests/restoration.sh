@@ -12,7 +12,7 @@ if ! java -cp "$D/classes" com.olgunteknoloji.netgoruntu.RestorationTest "$D" "$
 python3 - "$D" "$FP" <<'PY'
 import json,pathlib,subprocess,sys
 d=pathlib.Path(sys.argv[1]);fp=sys.argv[2]
-for name in ['wiener','rl','auto','wiener-compare','rl-compare','auto-compare','auto-multiframe','auto-multiframe-compare']:
+for name in ['wiener','rl','auto','wiener-compare','rl-compare','auto-compare','auto-multiframe','auto-multiframe-compare','strict','strict-compare']:
     p=json.loads(subprocess.check_output([fp,'-v','error','-select_streams','v:0','-show_streams','-show_frames','-of','json',str(d/(name+'.mp4'))]))
     assert len(p['frames'])==12
     assert max(abs(float(f['pts_time'])-i*.1) for i,f in enumerate(p['frames']))<.001
@@ -20,4 +20,9 @@ for name in ['wiener','rl','auto','wiener-compare','rl-compare','auto-compare','
     scale=2 if 'multiframe' in name else 1
     assert v['codec_name']=='h264' and (v['width'],v['height'])==(112*scale*(2 if 'compare' in name else 1),56*scale),(name,v['width'],v['height'])
     print('PASS',name,'12 indexed frames, geometry and MP4 timestamps')
+for a,b in [('auto','strict'),('auto-compare','strict-compare')]:
+    def frames(name):
+        return subprocess.check_output(['ffmpeg','-v','error','-i',str(d/(name+'.mp4')),'-map','0:v:0','-f','rawvideo','-pix_fmt','yuv420p','-'])
+    assert frames(a)==frames(b),(a,b)
+    print('PASS',a,b,'decoded frames bit identical')
 PY

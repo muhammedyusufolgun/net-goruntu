@@ -42,14 +42,21 @@ G("glGetProgramiv",None,[U,U,P],prog,0x8B82,C.byref(ok));assert ok.value
 G("glUseProgram",None,[U],prog)
 buf=(U*3)();G("glGenBuffers",None,[I,P],3,buf)
 target=0x90D2
-for w,h in [(37,19),(1,33),(129,7)]:
+capacities=[0,0,0]; previous_kernel=None; dispatches=0
+for w,h,taps in [(37,19,31),(1,33,7),(129,7,31),(15,15,7),(37,19,31)]:
     a=[(i*7919)%120001-60000 for i in range(w*h)]
-    k=[(i%5-2)*73 for i in range(31)]
+    k=[(i%5-2)*73 for i in range(taps)]
     for dx,dy in [(1,0),(0,1),(1,1),(1,-1)]:
         for i,data in enumerate([ints(*a),ints(*k),None]):
             G("glBindBuffer",None,[U,U],target,buf[i])
-            G("glBufferData",None,[U,C.c_ssize_t,P,U],target,len(k)*4 if i==1 else len(a)*4,data,0x88E8)
+            needed=len(k)*4 if i==1 else len(a)*4
+            if capacities[i]<needed:
+                G("glBufferData",None,[U,C.c_ssize_t,P,U],target,needed,None,0x88E8)
+                capacities[i]=needed
+            if i==0 or i==1 and previous_kernel!=k:
+                G("glBufferSubData",None,[U,C.c_ssize_t,C.c_ssize_t,P],target,0,needed,data)
             G("glBindBufferBase",None,[U,U,U],target,i,buf[i])
+        previous_kernel=k.copy()
         for name,val in zip([b"width",b"height",b"rad",b"dx",b"dy"],[w,h,len(k)//2,dx,dy]):
             loc=G("glGetUniformLocation",I,[U,S],prog,name);G("glUniform1i",None,[I,I],loc,val)
         G("glDispatchCompute",None,[U,U,U],(len(a)+127)//128,1,1)
@@ -63,7 +70,8 @@ for w,h in [(37,19),(1,33),(129,7)]:
         r=len(k)//2
         expected=[sum(k[j+r]*a[max(0,min(h-1,y+j*dy))*w+max(0,min(w-1,x+j*dx))] for j in range(-r,r+1)) for y in range(h) for x in range(w)]
         assert out==expected,(w,h,dx,dy)
-print("PASS real GLES 3.1 compute shader: 12 dispatches exactly matched signed integer CPU reference, including partial groups and edge clamping")
+        dispatches+=1
+print(f"PASS real GLES 3.1 compute shader: {dispatches} dispatches exactly matched CPU, including resized/reused storage, changing kernels, partial groups and edge clamping")
 E("eglMakeCurrent",U,[P,P,P,P],d,None,None,None)
 E("eglDestroySurface",U,[P,P],d,surf)
 E("eglDestroyContext",U,[P,P],d,ctx)

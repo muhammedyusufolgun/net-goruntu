@@ -3,6 +3,7 @@ package com.olgunteknoloji.netgoruntu;
 import android.opengl.*;
 import java.nio.*;
 import java.util.Locale;
+import java.util.Arrays;
 
 /** Offscreen, worker-thread-owned GLES compute context, no UI surface or network. */
 final class AndroidGpu implements ComputeBackend.Device {
@@ -12,7 +13,7 @@ final class AndroidGpu implements ComputeBackend.Device {
     private EGLSurface surface=EGL14.EGL_NO_SURFACE;
     private final Thread owner=Thread.currentThread();
     private int program,shader;private final int[] buffers=new int[3];private String renderer="";
-    private ByteBuffer pixels,kernel;
+    private ByteBuffer pixels,kernel;private final int[] capacity=new int[3],uniforms=new int[5];private int[] uploadedWeights;
     static AndroidGpu open()throws Exception{
         AndroidGpu gpu=new AndroidGpu();
         try{gpu.init();return gpu;}catch(Exception|LinkageError e){gpu.close();throw e;}
@@ -46,7 +47,10 @@ final class AndroidGpu implements ComputeBackend.Device {
         shader=GLES31.glCreateShader(GLES31.GL_COMPUTE_SHADER);GLES31.glShaderSource(shader,ComputeBackend.SHADER);GLES31.glCompileShader(shader);
         int[] ok=new int[1];GLES31.glGetShaderiv(shader,GLES31.GL_COMPILE_STATUS,ok,0);require(ok[0]!=0,"Shader: "+GLES31.glGetShaderInfoLog(shader));
         program=GLES31.glCreateProgram();GLES31.glAttachShader(program,shader);GLES31.glLinkProgram(program);GLES31.glGetProgramiv(program,GLES31.GL_LINK_STATUS,ok,0);require(ok[0]!=0,"GPU program: "+GLES31.glGetProgramInfoLog(program));
-        GLES31.glGenBuffers(3,buffers,0);glCheck("GPU init");
+        GLES31.glGenBuffers(3,buffers,0);
+        String[] names={"width","height","rad","dx","dy"};
+        for(int i=0;i<names.length;i++){uniforms[i]=GLES31.glGetUniformLocation(program,names[i]);require(uniforms[i]>=0,"GPU uniform yok");}
+        glCheck("GPU init");
     }
     public String description(){return renderer;}
     private static ByteBuffer fill(ByteBuffer b,int[] a){
@@ -57,16 +61,27 @@ final class AndroidGpu implements ComputeBackend.Device {
         require(Thread.currentThread()==owner,"GPU yanlış iş parçacığı");
         int bytes=values.length*4,groups=(values.length+127)/128;
         require(groups<=65535,"GPU alan sınırı");
-        pixels=fill(pixels,values);kernel=fill(kernel,weights);
+        pixels=fill(pixels,values);boolean newWeights=!Arrays.equals(uploadedWeights,weights);
+        if(newWeights)kernel=fill(kernel,weights);
         int target=GLES31.GL_SHADER_STORAGE_BUFFER;
         GLES31.glUseProgram(program);
+        // Reuse storage between passes; re-upload only the changing input and weights.
+        // Map only this pass's valid output bytes, even when a previous patch was larger.
         for(int i=0;i<3;i++){
+            int needed=i==1?weights.length*4:bytes;
             GLES31.glBindBuffer(target,buffers[i]);
-            GLES31.glBufferData(target,i==1?weights.length*4:bytes,i==0?pixels:i==1?kernel:null,i==2?GLES31.GL_STREAM_READ:GLES31.GL_DYNAMIC_DRAW);
+            if(capacity[i]<needed){
+                GLES31.glBufferData(target,needed,null,i==2?GLES31.GL_STREAM_READ:GLES31.GL_DYNAMIC_DRAW);
+                capacity[i]=needed;
+                if(i==1)newWeights=true;
+            }
+            if(i==0)GLES31.glBufferSubData(target,0,needed,pixels);
+            if(i==1&&newWeights)GLES31.glBufferSubData(target,0,needed,kernel);
             GLES31.glBindBufferBase(target,i,buffers[i]);
         }
-        String[] names={"width","height","rad","dx","dy"};int[] args={w,h,weights.length/2,dx,dy};
-        for(int i=0;i<names.length;i++)GLES31.glUniform1i(GLES31.glGetUniformLocation(program,names[i]),args[i]);
+        if(newWeights)uploadedWeights=weights.clone();
+        int[] args={w,h,weights.length/2,dx,dy};
+        for(int i=0;i<args.length;i++)GLES31.glUniform1i(uniforms[i],args[i]);
         GLES31.glDispatchCompute(groups,1,1);GLES31.glMemoryBarrier(GLES31.GL_SHADER_STORAGE_BARRIER_BIT|GLES31.GL_BUFFER_UPDATE_BARRIER_BIT);glCheck("GPU dispatch");
         GLES31.glBindBuffer(target,buffers[2]);Buffer mapped=GLES31.glMapBufferRange(target,0,bytes,GLES31.GL_MAP_READ_BIT);
         require(mapped instanceof ByteBuffer,"GPU çıktı okunamadı");int[] out=new int[values.length];

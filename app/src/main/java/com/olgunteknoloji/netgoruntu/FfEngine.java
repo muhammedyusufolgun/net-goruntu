@@ -183,7 +183,7 @@ final class FfEngine {
                 "-filter_threads","1","-map","0:v:0","-an","-vf",graph,"-frames:v","1","-c:v","png","-pix_fmt","rgb24","-threads","1","-f","image2","-update","1",output.getAbsolutePath()));
         run(ffmpeg,a,diag,null,false);if(!output.isFile()||output.length()==0)throw new IOException("Çok kare önizleme oluşturulamadı.");
     }
-    int lastTrackValid;long lastCpuPasses,lastGpuPasses;String lastComputeStatus="";
+    int lastTrackValid;long lastCpuPasses,lastGpuPasses,lastGpuFull,lastGpuSamples,lastGpuDiscarded;String lastComputeStatus="";
     /** Build deterministic bidirectional coordinates at native resolution.
      * Pre-anchor luma is kept temporarily on disk, not the heap. Never silently
      * use a smaller tracking image or seek to approximately indexed frames. */
@@ -216,7 +216,7 @@ final class FfEngine {
         if(r.first!=0)throw new IOException("Çok kare: başlangıç karesi sıfır olmalıdır.");
         check();int total=r.last+1,size=TemporalFusion.size(w,h);
         if(r.trackingEnabled()&&presentation&&!r.masks.isEmpty())throw new IOException("Hedef takibi ile sunum maskesi birlikte uygulanamaz. Maskeyi kapatın veya takibi kaldırın.");
-        lastTrackValid=0;lastCpuPasses=0;lastGpuPasses=0;lastComputeStatus="";
+        lastTrackValid=0;lastCpuPasses=0;lastGpuPasses=0;lastGpuFull=0;lastGpuSamples=0;lastGpuDiscarded=0;lastComputeStatus="";
         TargetTrack.Point[] track=r.trackingEnabled()?trackPlan(source,meta,r,w,h,total,diag,(f,l)->progress.update(.25*f,l)):null;
         Recipe stream=track==null?r:r.forTrackedStream();
         TemporalFusion.Area initialRoi=temporalArea(r,w,h);
@@ -279,7 +279,7 @@ final class FfEngine {
                     }
                     mux.frame(tick,comparison?new byte[][]{original,processed}:new byte[][]{processed});prior=tick;
                     log.write(i+"\t"+tick+"\t"+fallback+"\t"+lo+"\t"+hi+"\t"+Arrays.toString(result.accepted)+"\t"+result.changed+"\t"+result.srTiles+"\t"+result.srX+"\t"+result.srY+"\t"+(point==null?"off\t-1\t-1\t0\t0":(point.valid?"valid":"held")+"\t"+point.x+"\t"+point.y+"\t"+cropW+"\t"+cropH)+"\t"+(result.restoration==null?"0\t0\t0\t0":result.restoration.wiener+"\t"+result.restoration.rl+"\t"+result.restoration.skipped+"\t"+result.restoration.changed)+"\t"+(result.restoration==null?"—\t0\t0\t0\t0\t0\tfalse\t\t":result.restoration.backendTsv)+"\n");
-                    if(result.restoration!=null){lastCpuPasses+=backend.cpu.get();lastGpuPasses+=backend.gpu.get();lastComputeStatus="GPU "+lastGpuPasses+" / CPU "+lastCpuPasses+" geçiş"+(backend.failed?" • CPU dönüşü: "+backend.reason:backend.reason.isEmpty()?"":" • "+backend.reason);}
+                    if(result.restoration!=null){lastCpuPasses+=backend.cpu.get();lastGpuPasses+=backend.gpu.get();lastGpuFull+=backend.full.get();lastGpuSamples+=backend.sample.get();lastGpuDiscarded+=backend.discarded;lastComputeStatus="GPU "+lastGpuPasses+" / CPU "+lastCpuPasses+" geçiş • Tam "+lastGpuFull+" / Örnek "+lastGpuSamples+(backend.failed?" • CPU dönüşü: "+backend.reason:backend.reason.isEmpty()?"":" • "+backend.reason);}
                     progress.update((track==null?0:.25)+(track==null?1:.75)*(i+1.0)/total,(track==null?(r.restorationEnabled()?"Bulanıklık gideriliyor":"Çok kare hizalanıyor"):"Takipli kare işleniyor")+" • "+(i+1)+"/"+total);
                 }
                 verifyRawEnd(decoder,input);if(refInput!=null)verifyRawEnd(refDecoder,refInput);output.flush();

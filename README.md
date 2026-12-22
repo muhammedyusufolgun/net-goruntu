@@ -1,6 +1,13 @@
-# Net Görüntü – Video Çözümleyici 3.6.0
+# Net Görüntü – Video Çözümleyici 3.7.0
 
 Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır; internet izni yoktur.
+
+## 3.7.0 cihaz tanılama ve tam GPU kontrolü
+- İnceleme hedefi bölümünün altındaki **Cihaz testi (CPU / GPU)** video gerekmeden yerel sentetik örneklerle çalışır. GPU sürücüsü, öz test sonucu, hazırlık süresi, 64×64 / 128×128 / 256×256 alanlarda 31 katsayı ve 256×256'da 7 katsayı için dört yönlü CPU/GPU medyan çekirdek süreleri ve tüm sonuçların eşleşmesi görüntülenir. GPU süreleri tampon aktarımını ve geri okumayı kapsar; bütün video süresi değildir. Destek yoksa/hata olursa kalan ölçümler CPU'da tamamlanır. İptal edilebilir; sonuç elle kopyalanabilir. Video, seri numarası, hesap bilgisi veya ağ erişimi kullanılmaz.
+- İşlemci düğmesi Otomatik → CPU → GPU → **GPU / Tam kontrol** arasında döner. Tam kontrolde her GPU konvolüsyon geçişinde bütün tamsayı sonuçları referans CPU ile karşılaştırılır, farklılıkta mevcut kare CPU ile baştan işlenir ve o işlemde GPU kapatılır. Ölçülen değerler kaynak doğrulaması veya karakter tanıma sonucu değildir. Tam kontrol iki hesap yaptığından hız avantajı beklenmemelidir. Normal GPU modu 3.6'daki örneklemeli denetimi korur.
+- Otomatik, 16.384 işlenen pikselden küçük alanda CPU; diğer alanda 128×128 veya 256×256 / 31 katsayı örneğini dört yönde ölçer. GPU (veri aktarımı dahil) CPU medyan süresinden en az %15 düşükse tercih edilir. Hız ölçümü yalnız örnek iş yüküne aittir; gerçek video, termal durum ve filtre uzunluğuna göre hız değişir.
+- GPU tampon depolaması geçişler arasında yeniden kullanılır; yalnız gerekli giriş verisi ve değişen filtre katsayıları yüklenir. Buffer kapasitesi daha büyük alanda büyütülür, küçük alanda yalnız geçerli çıktı baytları okunur. Aynı Q10 işlem reçetesi korunur; yeni piksel üretimi yoktur.
+- İşlem günlüğü ve dışa aktarma doğrulama kaydı ayrıca tam/örnek kontrolleri ve atılan GPU geçiş sayılarını gösterir. Testler örnek dışı bozulma, tam kontrolün eşitliği, CPU geri dönüşü, donanım tanılama hatası/iptal ve yeniden kullanılan GPU tamponlarını kapsar. Cihazın kendi testi fiziksel Android performansını kullanıcıya ölçme imkânı sağlar; geliştirici ortamında gerçek telefon GPU testi yapılmamıştır.
 
 ## 3.6.0 doğrulamalı GPU hesaplama
 - **İşlemci: Otomatik / CPU / GPU** düğmesi Kurtarma yöntemlerinin altında tüm ilgili gruplarda eşzamanlıdır. Yalnız Wiener ve Richardson–Lucy'nin konvolüsyon geçişleri hızlandırılır; hizalama, çok kare çözümleme, renk, kodlama ve diğer filtreler bu GPU yolunda değildir.
