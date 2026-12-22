@@ -3,8 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 D="$(mktemp -d)";trap 'rm -rf "$D"' EXIT
 SRC=app/src/main/java/com/olgunteknoloji/netgoruntu
-if command -v javac >/dev/null;then javac -d "$D" "$SRC/LinkSource.java" tests/com/olgunteknoloji/netgoruntu/LinkSourceTest.java
-else java -m jdk.compiler/com.sun.tools.javac.Main -d "$D" "$SRC/LinkSource.java" tests/com/olgunteknoloji/netgoruntu/LinkSourceTest.java;fi
+if command -v javac >/dev/null;then javac -d "$D" "$SRC/LinkSource.java" "$SRC/YoutubeLink.java" tests/com/olgunteknoloji/netgoruntu/LinkSourceTest.java tests/com/olgunteknoloji/netgoruntu/YoutubeLinkTest.java
+else java -m jdk.compiler/com.sun.tools.javac.Main -d "$D" "$SRC/LinkSource.java" "$SRC/YoutubeLink.java" tests/com/olgunteknoloji/netgoruntu/LinkSourceTest.java tests/com/olgunteknoloji/netgoruntu/YoutubeLinkTest.java;fi
+java -cp "$D" com.olgunteknoloji.netgoruntu.YoutubeLinkTest
 ffmpeg -v error -y -f lavfi -i testsrc2=size=480x270:rate=15 -frames:v 30 -c:v libx264 -pix_fmt yuv420p "$D/source.mp4"
 keytool -genkeypair -alias fixture -keyalg RSA -keysize 2048 -validity 2 -storetype PKCS12 -keystore "$D/fixture.p12" -storepass fixturepass -keypass fixturepass -dname 'CN=127.0.0.1' -ext SAN=IP:127.0.0.1 >/dev/null 2>&1
 java -cp "$D" com.olgunteknoloji.netgoruntu.LinkSourceTest "$D/source.mp4" "$D/download.mp4" "$D/fixture.p12"

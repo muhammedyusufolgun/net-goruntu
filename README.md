@@ -1,6 +1,13 @@
-# Net Görüntü – Video Çözümleyici 4.0.0
+# Net Görüntü – Video Çözümleyici 4.1.0
 
-Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır. İnternet izni yalnız kullanıcı tarafından başlatılan Link ediniminde kullanılır.
+Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır. İnternet izni yalnız kullanıcı tarafından başlatılan Link edinimi ve YouTube çevrimiçi önizlemesinde kullanılır.
+
+## 4.1.0 YouTube Shorts ve oynatıcı sayfası ayrımı
+- Link alanı YouTube Shorts, watch, youtu.be, embed ve live video sayfalarındaki 11 karakterlik video kimliğini tanır. Paylaşım sorgu parametreleri video kimliğini değiştirmez. Örnek: Shorts bağlantısında gerçek video kimliği korunur ve paylaşım sorgusu kaldırılarak resmi embed adresine dönüştürülür.
+- Resmi YouTube oynatıcı ayrı bir uygulama ekranında açılır. Android WebView üzerinden gerçek paket kimliği HTTPS Referer olarak iletilir; oynatıcı kontrolleri değiştirilmez. YouTube’da aç, Dosya Seç ve Kapat seçenekleri vardır. Yayın sahibi gömme izni vermiyorsa veya cihazın oynatıcısı desteklemiyorsa YouTube’da aç kullanılabilir.
+- YouTube bağlantısı yalnız çevrimiçi önizlemedir. YouTube akışları çözümleme motoruna alınmaz, indirilemez veya MP4 olarak kaydedilemez. Düzenleme için kullanıcının yetkili kaynak dosyası gerekir (kendi videosu için YouTube Studio'nun cihaz kaydetme seçeneği). Doğrudan erişilebilir ve yetkili HTTPS video dosyaları önceki hash ve yerel işleme akışıyla düzenlenebilir. Mevcut yerel inceleme oturumu çevrimiçi önizleme açıldığında korunur.
+- Statik sayfalardaki YouTube iframe ve açık bağlantılar önizleme adayı olarak ayırt edilir, aynı video kimliğine ait adaylar tekilleştirilir; Googlevideo medya aktarım adresleri yerel edinime alınmaz. YouTube'a yönlenen HTTPS sayfası indirme yerine oynatıcı rotasına alınır. Bağlantı sınıflandırma, gerçek yerel HTTPS yönlendirmesi, karma sayfa adayları, önceki H.264 MP4 aktarımı ve filtre regresyonları otomatik test edilir. YouTube'un gerçek cihazda gömülü oynatılabilirliği yayın iznine ve cihaz desteğine bağlıdır.
+- Resmi belgeler: https://developers.google.com/youtube/terms/required-minimum-functionality ; https://developers.google.com/youtube/terms/developer-policies ; https://support.google.com/youtube/answer/56100 .
 
 ## 4.0.0 bağlantıdan yerel video edinme
 - Üst sıra tek satır: Dosya Seç (lila), Link (mavi), Oynat (yeşil), Kaydet (kırmızı); küçük ekran için yazı otomatik sığdırılır. Aktif oynatma belirgin koyu yeşil. Ayrı CPU/GPU cihaz testi kaldırıldı; otomatik işlemci doğrulaması/termal koruma korunur, işlemci tercihi yalnız manuel filtre grubunda bulunur.

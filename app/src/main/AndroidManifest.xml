@@ -2,6 +2,7 @@
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.INTERNET" />
     <application android:usesCleartextTraffic="false" android:theme="@style/AppTheme" android:label="Net Görüntü – Video Çözümleyici" android:icon="@drawable/ic_app" android:allowBackup="false" android:extractNativeLibs="true" android:supportsRtl="true">
+        <activity android:name=".YoutubePreviewActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
         <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>

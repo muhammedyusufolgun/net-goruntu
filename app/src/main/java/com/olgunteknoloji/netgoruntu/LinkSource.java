@@ -11,6 +11,7 @@ import java.util.regex.*;
 final class LinkSource {
     static final long MAX_VIDEO=2L*1024*1024*1024, MAX_PAGE=2L*1024*1024;
     static final int MAX_CHOICES=24;
+    static final class PlayerPage extends IOException {final URL url;PlayerPage(URL url){super("YouTube oynatıcı bağlantısı.");this.url=url;}}
     interface Check {void check()throws IOException;}
     interface Connector {HttpURLConnection connect(URL url)throws IOException;}
     interface HostCheck {void check(URL url)throws IOException;}
@@ -46,13 +47,13 @@ final class LinkSource {
         Response open(URL initial)throws IOException{
             URL current=initial;Set<String> visited=new HashSet<>();
             for(int redirects=0;redirects<=5;redirects++){
-                verify();current=address(current.toExternalForm());hostCheck.check(current);verify();
+                verify();current=address(current.toExternalForm());if(YoutubeLink.isYoutube(current))throw new PlayerPage(current);if(YoutubeLink.isDelivery(current))throw new IOException("YouTube medya aktarım adresi içe aktarılamaz. Düzenlemek için yetkili kaynak video dosyasını seçin.");hostCheck.check(current);verify();
                 if(!visited.add(current.toExternalForm()))throw new IOException("Bağlantıda yönlendirme döngüsü var.");
                 HttpURLConnection c=connector.connect(current);active=c;
                 try{
                     c.setInstanceFollowRedirects(false);c.setRequestMethod("GET");c.setConnectTimeout(12000);c.setReadTimeout(15000);
                     c.setUseCaches(false);c.setRequestProperty("Accept-Encoding","identity");c.setRequestProperty("Accept","video/*,application/octet-stream,text/html,application/xhtml+xml;q=0.9,*/*;q=0.5");
-                    c.setRequestProperty("User-Agent","Net-Goruntu/4.0");verify();
+                    c.setRequestProperty("User-Agent","Net-Goruntu/4.1");verify();
                     int code=c.getResponseCode();verify();
                     if(code==301||code==302||code==303||code==307||code==308){
                         String location=c.getHeaderField("Location");if(location==null||location.isEmpty())throw new IOException("Sunucu geçersiz yönlendirme gönderdi.");
@@ -113,7 +114,7 @@ final class LinkSource {
         return s;
     }
     static String origin(URL u){return u.getProtocol()+"://"+u.getHost()+(u.getPort()<0?"":":"+u.getPort());}
-    static final Pattern TAG=Pattern.compile("(?is)<(/?)(video|source|meta|a|base|link)\\b([^>]{0,4096})>");
+    static final Pattern TAG=Pattern.compile("(?is)<(/?)(video|source|meta|a|base|link|iframe)\\b([^>]{0,4096})>");
     static final Pattern ATTR=Pattern.compile("(?is)([a-z_:][-a-z0-9_:.]*)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
     static final Pattern ENTITY=Pattern.compile("&(?:amp|quot|apos|lt|gt|#(?:[0-9]{1,7}|x[0-9a-fA-F]{1,6}));");
     static String entities(String s){
@@ -130,7 +131,7 @@ final class LinkSource {
     }
     static URL resolve(URL base,String v){if(v==null||v.trim().isEmpty())return null;try{return address(new URL(base,v.trim()).toExternalForm());}catch(IOException|RuntimeException e){return null;}}
     static List<URL> candidates(URL page,String html){
-        // Do not evaluate scripts, iframe players or hidden executable content.
+        // Never execute page code. YouTube iframe URLs are recognized only as online-player candidates.
         String clean=html.replaceAll("(?is)<!--.*?(?:-->|$)","").replaceAll("(?is)<(?:script|style)\\b[^>]*>.*?(?:</(?:script|style)\\s*>|$)","");
         Matcher m=TAG.matcher(clean);URL base=page;
         while(m.find())if(m.group(1).isEmpty()&&m.group(2).equalsIgnoreCase("base")){URL u=resolve(page,attrs(m.group(3)).get("href"));if(u!=null)base=u;break;}
@@ -139,13 +140,14 @@ final class LinkSource {
             String tag=m.group(2).toLowerCase(Locale.ROOT);boolean closing=!m.group(1).isEmpty();Map<String,String> a=attrs(m.group(3));String source=null;
             if(tag.equals("video")){video=!closing;if(video)source=a.containsKey("src")?a.get("src"):a.get("data-src");}
             else if(!closing&&tag.equals("source")&&(video||mime(a.get("type")).startsWith("video/")))source=a.containsKey("src")?a.get("src"):a.get("data-src");
+            else if(!closing&&tag.equals("iframe")){URL u=resolve(base,a.get("src"));if(u!=null&&YoutubeLink.videoId(u)!=null)source=a.get("src");}
             else if(!closing&&tag.equals("meta")){
                 String key=a.get("property");if(key==null)key=a.get("name");
                 if("contentUrl".equalsIgnoreCase(a.get("itemprop")))source=a.get("content");
                 else if(key!=null&&Arrays.asList("og:video","og:video:url","og:video:secure_url","twitter:player:stream").contains(key.toLowerCase(Locale.ROOT)))source=a.get("content");
             }else if(!closing&&tag.equals("link")&&"contentUrl".equalsIgnoreCase(a.get("itemprop")))source=a.get("href");
-            else if(!closing&&tag.equals("a")){URL u=resolve(base,a.get("href"));if(u!=null&&mediaPath(u))source=a.get("href");}
-            URL u=resolve(base,source);if(u!=null&&!playlist(u,"","")&&!u.toExternalForm().equals(page.toExternalForm()))result.putIfAbsent(u.toExternalForm(),u);
+            else if(!closing&&tag.equals("a")){URL u=resolve(base,a.get("href"));if(u!=null&&(mediaPath(u)||YoutubeLink.videoId(u)!=null))source=a.get("href");}
+            URL u=resolve(base,source);if(u!=null&&!YoutubeLink.isDelivery(u)&&!playlist(u,"","")&&!u.toExternalForm().equals(page.toExternalForm())){String id=YoutubeLink.videoId(u);if(YoutubeLink.isYoutube(u)&&id==null)continue;result.putIfAbsent(id==null?u.toExternalForm():"youtube:"+id,u);}
         }
         return new ArrayList<>(result.values());
     }

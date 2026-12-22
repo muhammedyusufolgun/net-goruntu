@@ -41,6 +41,7 @@ public final class LinkSourceTest {
         server.createContext("/private",x->{x.getResponseHeaders().set("Location","https://127.0.0.1/video.mp4");x.sendResponseHeaders(302,-1);x.close();});
         server.createContext("/playlist",x->send(x,"application/octet-stream","#EXTM3U\nhttps://example.test/media.mp4".getBytes(StandardCharsets.UTF_8)));
         server.createContext("/large",x->{x.getResponseHeaders().set("Content-Type","video/mp4");x.sendResponseHeaders(200,LinkSource.MAX_VIDEO+1);x.close();});
+        server.createContext("/ytredirect",x->{x.getResponseHeaders().set("Location","https://youtube.com/shorts/AbCdeFGhI-1?is=fixture_share");x.sendResponseHeaders(302,-1);x.close();});
         server.start();int port=server.getAddress().getPort();
         // Actual local HTTPS transport with test-only routing. Production uses
         // the default HTTPS connection, public DNS validation and system TLS trust.
@@ -64,6 +65,8 @@ public final class LinkSourceTest {
             }
             try(LinkSource.Session session=new LinkSource.Session(()->{},transport,host)){
                 for(String bad:new String[]{"badredirect","private","playlist","large"})rejected(()->{try(LinkSource.Response ignored=session.open(LinkSource.address("https://example.test/"+bad))){}},bad);
+                try{session.open(LinkSource.address("https://example.test/ytredirect"));throw new AssertionError("Missing YouTube redirect route");}
+                catch(LinkSource.PlayerPage p){require("AbCdeFGhI-1".equals(YoutubeLink.videoId(p.url)),"redirected YouTube ID");}
                 session.cancel();rejected(()->session.open(candidates.get(0)),"cancelled");
             }
             System.out.println("PASS link-page selection, real HTTPS fixture payload byte equality, redirect controls, private/cleartext/playlist/oversize rejection and cancellation.");
