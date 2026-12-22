@@ -167,6 +167,15 @@ public final class TemporalTest {
         for(int i=10;i<=N;i++){String[] lost=lossRows.get(i).split("\t");
             require(lost[10].equals("held")&&lost[11].equals(lastValid[11])&&lost[6].equals("0")&&lost[7].equals("0"),"loss fallback provenance");
         }
+        Recipe advancedTracking=new Recipe(0,0,0,80,4,false,false,false,0,area,Collections.emptyList(),0,N-1,false,1,TemporalFusion.FLAG|Restoration.AUTO|DetailMode.HORIZONTAL|DetailMode.BLUR5).withTracking(5);
+        File advancedAudit=new File(dir,"trackedrestored.tsv");
+        engine.temporalTranscode(cutSource,meta,advancedTracking,false,false,W,H,idx,new File(dir,"trackedrestored.mp4"),diag,advancedAudit,(f,l)->{});
+        List<String> advancedRows=Files.readAllLines(advancedAudit.toPath());
+        require(advancedRows.size()==N+1&&engine.lastTrackValid==9,"restored tracking count");
+        for(int i=1;i<=N;i++){String[] row=advancedRows.get(i).split("\t");
+            int count=Integer.parseInt(row[15])+Integer.parseInt(row[16])+Integer.parseInt(row[17]);
+            require(i<=9?count>0:count==0,"advanced restoration unexpectedly applied on held target or missing on valid target");
+        }
         System.out.println("PASS actual tracked processed/reference/comparison MP4, aligned crop, held crop after loss, per-frame provenance.");
         System.out.println("PASS Android-shared temporal preview, processed and comparison streaming, retiming.");
     }

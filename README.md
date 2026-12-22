@@ -1,6 +1,15 @@
-# Net Görüntü – Video Çözümleyici 3.4.0
+# Net Görüntü – Video Çözümleyici 3.5.0
 
 Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır; internet izni yoktur.
+
+## 3.5.0 kaynakla sınırlı optik bulanıklık giderme
+- Netlik ve Plaka hazır profillerinde **Kurtarma: Otomatik** açıktır. Düğme Otomatik, Wiener, Richardson–Lucy ve Standart arasında döner. Manuel ve genel çözümleme gruplarında da bulunur. Netlik 0 ise optik kurtarma uygulanmaz.
+- Wiener: üçgen optik bulanıklık (PSF) modelinin 128 frekansta hesaplanan düzenlileştirilmiş Wiener tepkisi; sonlu, pencerelenmiş katsayılar ve gerektiğinde ayrılabilir X/Y geçişleri. Richardson–Lucy: aynı simetrik PSF ile 4–14 sönümlü çarpımsal iterasyon. Yatay/dikey/çapraz yön, 3/5/7 px kaynak bulanıklık genişliği, netlik ve gürültü ayarlarına bağlıdır.
+- Otomatik: seçili küçük alanda iki yöntemi aynı ileri PSF modeliyle kaynak karşılaştırmasına tabi tutar, yakın sonuçta daha muhafazakâr Wiener'i seçer. Sonuç kaynakla tutarlılığı artırmıyorsa bölge korunur. Bu ölçüt karakter okuma veya gerçek sahnenin doğrulanması değildir.
+- İşleme çok kare/2× kaynak örnekleme sonrasında, renk/ton filtrelerinden önce yapılır. 2×'te önceki optik ters model eşzamanlı uygulanmaz. Aynı yöntem kare önizleme, işlenmiş video ve MP4 karşılaştırmada kullanılır. Referans tarafına optik filtre uygulanmaz. Takip kaybında çok kare ve yeni kurtarma uygulanmaz; son doğrulanmış kırpma koordinatı korunur.
+- Sadece luma düzlemi/ROI işlenir; önceki kaynak aşamasının renk düzlemleri korunur. Piksel değişimi ve komşu aralığı sınırları yapay kenar ve taşmaları azaltmayı amaçlar, tamamen engellemez. Otomatik küçük alanda iki yöntemi karşılaştırır; 300.000 işlenen pikselden büyük alanda yalnız Wiener seçilir. Manuel Richardson–Lucy için aynı sınır geçerlidir. Wiener büyük alanlarda 256 px bloklar, komşu bağlamı ve en fazla iki CPU işçisi kullanır. GPU hesaplama desteği eklenmedi; Android cihazlarda deterministik sonuç ve sürücü testi yapılmadan etkinleştirilmemiştir.
+- İşlem reçetesi yöntem, düzenlileştirme, iterasyon, model, bölge ve CPU arka ucunu; kare TSV'si fiilen Wiener/R–L uygulanan veya korunan bölge sayılarını ve değişen luma örneklerini kaydeder.
+- Yatay 7 px kontrollü sentetik bulanıklıkta (bilinen referans) MSE 785,64 → Wiener 414,25 / R–L 486,25; farklı yönler, düz alan, kaynak/renk/ROI izolasyonu, deterministik paralel işleme, MP4 kare sayısı ve karşılaştırma ayrı otomatik testlerle denetlenir. Bu değerler sentetik test içindir; gerçek plaka okunabilirliği garantisi değildir.
 
 ## 3.4.0 adaptif kaynak seçimi ve hareketli hedef
 - Netlik ve Plaka hazır profillerinde Oto (5–15) açıktır. Pencere düğmesi 5, 9, 15 ve Oto seçenekleri arasında döner. Otomatik mod her blokta 5 yakın kaynaktan başlayıp güvenilir eşleşme sayısı/yönü yetersizse 9 ve 15'e genişler; 2× örnekleme için alt piksel kaymaları da dikkate alınır. Birebir aynı çözümlenmiş kareler bağımsız gözlem sayılmaz. Kaynak görüntüye ek yapay zekâ üretimi yoktur.

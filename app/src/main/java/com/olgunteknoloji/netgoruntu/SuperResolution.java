@@ -113,7 +113,7 @@ final class SuperResolution {
         int W=2*w,H=2*h;byte[] out=upscale(fused.pixels,w,h);
         if(strength==0||frames.size()<2)return new TemporalFusion.Result(out,fused.accepted,fused.totalTiles,fused.changed,0,0,0,2);
         byte[] ref=frames.get(center);
-        int optical=(int)Math.round(strength*(.65+.0875*(DetailMode.blurSize(profiles)-3)));
+        int optical=Restoration.enabled(profiles,strength)?0:(int)Math.round(strength*(.65+.0875*(DetailMode.blurSize(profiles)-3)));
         int diagonal=DetailMode.diagonal(profiles),axes=DetailMode.axes(profiles),optX=(axes&DetailMode.HORIZONTAL)!=0?optical:0,optY=(axes&DetailMode.VERTICAL)!=0?optical:0;
         int sxCount=0,syCount=0,restored=0;boolean[] unique=TemporalFusion.unique(frames,center);int[] accepted=fused.accepted.clone();
         int l=clamp(roi.l,0,w-1),t=clamp(roi.t,0,h-1),r=clamp(roi.r,l+1,w),b=clamp(roi.b,t+1,h);

@@ -152,13 +152,19 @@ final class FfEngine {
         return new TemporalFusion.Area(x,y,Math.min(w,x+Math.max(2,Recipe.evenFloor(r.crop.width(),w))),Math.min(h,y+Math.max(2,Recipe.evenFloor(r.crop.height(),h))));
     }
     TemporalFusion.Result reconstruct(List<byte[]> window,int center,int w,int h,TemporalFusion.Area roi,Recipe r)throws Exception{
-        if(!r.temporalRequested())return new TemporalFusion.Result(window.get(center),new int[window.size()],0,0);
-        TemporalFusion.Result fused=TemporalFusion.fuse(window,center,w,h,roi,(r.profiles&TemporalFusion.ADAPTIVE)!=0,this::check);
-        return r.superEnabled()?SuperResolution.restore(window,center,w,h,roi,fused,r.sharpness,r.noise,r.profiles,this::check):fused;
+        TemporalFusion.Result fused=r.temporalRequested()?TemporalFusion.fuse(window,center,w,h,roi,(r.profiles&TemporalFusion.ADAPTIVE)!=0,this::check):
+            new TemporalFusion.Result(window.get(center),new int[window.size()],0,0);
+        if(r.superEnabled())fused=SuperResolution.restore(window,center,w,h,roi,fused,r.sharpness,r.noise,r.profiles,this::check);
+        if(r.restorationEnabled()){
+            int scale=r.sampleScale();
+            Restoration.Output o=Restoration.restore(fused.pixels,w*scale,h*scale,roi,r.profiles,scale,r.sharpness,r.noise,this::check);
+            fused=new TemporalFusion.Result(o.pixels,fused.accepted,fused.totalTiles,fused.changed,fused.srTiles,fused.srX,fused.srY,fused.scale,o.stats);
+        }
+        return fused;
     }
     String temporalFrame(File source,Meta meta,Recipe r,int frame,int total,int w,int h,File raw,File diag)throws Exception{
         check();int size=TemporalFusion.size(w,h);
-        if((long)size*(r.temporalWindow()+3+(r.superEnabled()?12:0))>Runtime.getRuntime().maxMemory()*0.65)throw new IOException("Çok kare için cihaz belleği yetersiz. Tek kare filtreleri kullanılabilir.");
+        if((long)size*(r.temporalWindow()+3+(r.superEnabled()?12:0))+(r.restorationEnabled()?40L*1024*1024:0)>Runtime.getRuntime().maxMemory()*0.65)throw new IOException("İşleme için cihaz belleği yetersiz. Kare sayısını azaltın veya Standart yöntemi seçin.");
         int lo=Math.max(0,frame-r.temporalRadius()),hi=Math.min(total-1,frame+r.temporalRadius());
         Process p=launch(rawArgs(source,meta,lo,hi,r.deinterlace));running=p;Thread err=drain(p.getErrorStream(),diag,true);
         try(InputStream input=new BufferedInputStream(p.getInputStream(),65536)){
@@ -214,7 +220,7 @@ final class FfEngine {
         TemporalFusion.Area initialRoi=temporalArea(r,w,h);
         int cropW=track==null?w:(initialRoi.r-initialRoi.l)&~1,cropH=track==null?h:(initialRoi.b-initialRoi.t)&~1;
         int scale=r.sampleScale();
-        if((long)size*(r.temporalWindow()+3+(r.superEnabled()?12:0))>Runtime.getRuntime().maxMemory()*0.65)throw new IOException("Çok kare için cihaz belleği yetersiz. Tek kare filtreleri kullanılabilir.");
+        if((long)size*(r.temporalWindow()+3+(r.superEnabled()?12:0))+(r.restorationEnabled()?40L*1024*1024:0)>Runtime.getRuntime().maxMemory()*0.65)throw new IOException("İşleme için cihaz belleği yetersiz. Kare sayısını azaltın veya Standart yöntemi seçin.");
         At first=frameAt(idx,0),last=frameAt(idx,total-1);
         double fps=Double.isFinite(meta.fps)&&meta.fps>0?meta.fps:25,step=1/fps;
         boolean known=Double.isFinite(first.pts)&&Double.isFinite(last.pts)&&last.pts>=first.pts;
@@ -244,7 +250,7 @@ final class FfEngine {
             encoder=launch(a);auxiliary=encoder;ee=drain(encoder.getErrorStream(),diag,true);eo=drain(encoder.getInputStream(),diag,false);
             try(InputStream input=new BufferedInputStream(decoder.getInputStream(),65536);InputStream refInput=refDecoder==null?null:new BufferedInputStream(refDecoder.getInputStream(),65536);OutputStream output=new BufferedOutputStream(encoder.getOutputStream(),65536);
                 BufferedWriter log=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(audit),StandardCharsets.UTF_8))){
-                log.write("frame\tpts_100us\tpts_fallback\twindow_first\twindow_last\taccepted_fusion_and_sr_tiles_by_window_frame\tchanged_luma\tsr_tiles\tsr_phase_x_tiles\tsr_phase_y_tiles\ttrack_status\ttrack_x\ttrack_y\ttrack_width\ttrack_height\n");
+                log.write("frame\tpts_100us\tpts_fallback\twindow_first\twindow_last\taccepted_fusion_and_sr_tiles_by_window_frame\tchanged_luma\tsr_tiles\tsr_phase_x_tiles\tsr_phase_y_tiles\ttrack_status\ttrack_x\ttrack_y\ttrack_width\ttrack_height\twiener_regions\trl_regions\trestoration_preserved_regions\trestoration_changed_luma\n");
                 TemporalMatroska mux=new TemporalMatroska(output,cropW*scale,cropH*scale,comparison?2:1,fps);
                 List<byte[]> window=new ArrayList<>();ArrayDeque<byte[]> pool=new ArrayDeque<>();int base=0,next=0;long prior=-1;
                 TemporalFusion.Area roi=temporalArea(r,w,h);byte[] rawReference=refInput==null?null:new byte[size];
@@ -270,8 +276,8 @@ final class FfEngine {
                         if(comparison)original=TargetTrack.crop(original,w*scale,h*scale,point.x*scale,point.y*scale,cropW*scale,cropH*scale);
                     }
                     mux.frame(tick,comparison?new byte[][]{original,processed}:new byte[][]{processed});prior=tick;
-                    log.write(i+"\t"+tick+"\t"+fallback+"\t"+lo+"\t"+hi+"\t"+Arrays.toString(result.accepted)+"\t"+result.changed+"\t"+result.srTiles+"\t"+result.srX+"\t"+result.srY+"\t"+(point==null?"off\t-1\t-1\t0\t0":(point.valid?"valid":"held")+"\t"+point.x+"\t"+point.y+"\t"+cropW+"\t"+cropH)+"\n");
-                    progress.update((track==null?0:.25)+(track==null?1:.75)*(i+1.0)/total,(track==null?"Çok kare hizalanıyor":"Takipli kare işleniyor")+" • "+(i+1)+"/"+total);
+                    log.write(i+"\t"+tick+"\t"+fallback+"\t"+lo+"\t"+hi+"\t"+Arrays.toString(result.accepted)+"\t"+result.changed+"\t"+result.srTiles+"\t"+result.srX+"\t"+result.srY+"\t"+(point==null?"off\t-1\t-1\t0\t0":(point.valid?"valid":"held")+"\t"+point.x+"\t"+point.y+"\t"+cropW+"\t"+cropH)+"\t"+(result.restoration==null?"0\t0\t0\t0":result.restoration.wiener+"\t"+result.restoration.rl+"\t"+result.restoration.skipped+"\t"+result.restoration.changed)+"\n");
+                    progress.update((track==null?0:.25)+(track==null?1:.75)*(i+1.0)/total,(track==null?(r.restorationEnabled()?"Bulanıklık gideriliyor":"Çok kare hizalanıyor"):"Takipli kare işleniyor")+" • "+(i+1)+"/"+total);
                 }
                 verifyRawEnd(decoder,input);if(refInput!=null)verifyRawEnd(refDecoder,refInput);output.flush();
             }
