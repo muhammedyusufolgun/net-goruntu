@@ -21,7 +21,7 @@ import java.util.concurrent.*;
 public final class MainActivity extends Activity {
     static final int OPEN=41,SAVE=42,SAVE_RECEIPT=43;
     static final int DARK=0xff0f2541,BLUE=0xff0284c7,INK=0xff24364a,MUTED=0xff64748b,BG=0xfff8fafc,BORDER=0xffdbe3ed,GREEN=0xffdcfce7,RED=0xffdc2626;
-    final ExecutorService work=Executors.newSingleThreadExecutor();final Handler ui=new Handler(Looper.getMainLooper());
+    static final ExecutorService SESSION_WORK=Executors.newSingleThreadExecutor();final ExecutorService work=SESSION_WORK;final Handler ui=new Handler(Looper.getMainLooper());
     final ComputeBackend.Control computeControl=new ComputeBackend.Control(this::deviceThermalStatus);
     FfEngine engine,previewEngine;EvidenceCase evidence;FfEngine.Meta meta;
     int frames,current,rotation,profiles,speedIndex,fpsIndex,computeMode=ComputeBackend.AUTO;boolean playRequested,timingResumePending;boolean loaded,busy,selectMask,maskPresentation,previewRunning,resetPreviewZoom,settingControls;volatile boolean destroyed;
@@ -246,6 +246,7 @@ public final class MainActivity extends Activity {
     int selectedFps(){return PlaybackTiming.RATES[fpsIndex];}
     void cancelTimingRestart(){timingResumePending=false;ui.removeCallbacks(timingRestart);}
     void timingChanged(){
+        scheduleCheckpoint();
         boolean resume=videoVisible||timingResumePending;
         if(speedIndex==0)profiles&=~AutoTune.SLOW;else profiles|=AutoTune.SLOW;
         updateTimingControls();requestPreview(false,false);
@@ -266,7 +267,7 @@ public final class MainActivity extends Activity {
         Button[] modes={originalMode,processedMode,compareMode};
         for(int m=0;m<modes.length;m++){Button b=modes[m];boolean active=viewer.mode==m;b.setSelected(active);b.setTextColor(active?Color.WHITE:DARK);b.setBackground(bg(active?BLUE:0xffedf5fb,active?BLUE:0xffcddfeb,8));}
     }
-    void setViewMode(int mode){viewer.setMode(mode);updateModeButtons();}
+    void setViewMode(int mode){viewer.setMode(mode);updateModeButtons();scheduleCheckpoint();}
     void selectMode(int mode){
         if(busy)return;cancelFilterRestart();
         boolean wasPlaying=videoVisible;int resume=wasPlaying?playback.getCurrentPosition():0;
@@ -275,7 +276,7 @@ public final class MainActivity extends Activity {
         if(wasPlaying)prepareVideo(false,mode,resume);
     }
     int viewHeight(){int h=getResources().getConfiguration().screenHeightDp;return dp(Math.max(86,Math.min(250,Math.round(h*(h<470?.29f:.34f)))));}
-    @Override public void onCreate(Bundle saved){super.onCreate(saved);engine=new FfEngine(this,AndroidGpu::open,computeControl);previewEngine=new FfEngine(this,AndroidGpu::open,computeControl);build();controls();}
+    @Override public void onCreate(Bundle saved){super.onCreate(saved);engine=new FfEngine(this,AndroidGpu::open,computeControl);previewEngine=new FfEngine(this,AndroidGpu::open,computeControl);build();controls();offerSession();}
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);imagePanel.getLayoutParams().height=fullscreen?-1:viewHeight();imagePanel.requestLayout();}
     void build(){
         LinearLayout root=rootLayout=column();root.setBackgroundColor(BG);setContentView(root);
@@ -286,7 +287,7 @@ public final class MainActivity extends Activity {
         // This panel never belongs to the scroll view: the video frame stays visible.
         LinearLayout fixed=fixedLayout=column();fixed.setPadding(dp(9),dp(8),dp(9),dp(3));
         LinearLayout actions=row();
-        open=button("Dosya Seç",true,this::pick);open.setTextColor(0xff3b2268);open.setBackground(bg(0xffd3baf4,0xffb59cde,8));
+        open=button("Dosya Seç",true,this::pick);open.setOnLongClickListener(v->{sessionMenu();return true;});open.setTextColor(0xff3b2268);open.setBackground(bg(0xffd3baf4,0xffb59cde,8));
         play=button("Oynat",true,()->prepareVideo(false));play.setBackground(bg(0xff15803d,0,8));
         save=button("Kaydet",true,this::chooseSave);save.setBackground(bg(RED,0,8));save.setOnLongClickListener(v->{exportLastReceipt();return true;});
         Button[] mainButtons={open,play,save};
@@ -406,7 +407,7 @@ public final class MainActivity extends Activity {
         if(busy)return;start("Dosya içeri alınıyor…");
         work.execute(()->{EvidenceCase next=null;try{
             String name="video";long bytes=-1;try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){if(c!=null&&c.moveToFirst()){name=c.getString(0);if(!c.isNull(1))bytes=c.getLong(1);}}catch(Exception ignored){}if(name==null)name="video";
-            next=new EvidenceCase(this,name,"Belirtilmedi",true);
+            next=new EvidenceCase(this,name,"Belirtilmedi",false);
             next.copyImport(uri,bytes,engine,(f,l)->report(f<0?-1:f*.30,l));completeImport(next);next=null;
         }catch(Exception|OutOfMemoryError e){discardImport(next);postUi(()->{if(engine.cancelled)finish("Dosya aktarımı iptal edildi");else fail(e instanceof Exception?(Exception)e:new IOException("Cihaz bellek sınırı aşıldı."));if(loaded)requestPreview(false,false);});}});
     }
@@ -416,22 +417,106 @@ public final class MainActivity extends Activity {
         FfEngine.Meta md=engine.probe(next.source,next.name,next.metadata,next.diagnostic);
         int n=engine.index(next.source,md,next.indexBin,next.indexTsv,next.diagnostic,(f,l)->report(f<0?-1:.35+.60*f,l));
         long prepareMs=SystemClock.elapsedRealtime()-begin;next.append("FRAME_INDEX_CREATED",new JSONObject().put("decoded_frames",n).put("probe_and_index_elapsed_ms",prepareMs));engine.check();
-        EvidenceCase previous=evidence;
-        // Publish only after copy, hash, probe and index all succeed.
+        // Persist the signed checkpoint before replacing the previous local session.
+        // Never replace a recoverable session on failed import.
+        next.persistSession(md,n,engine);engine.check();
+        String previousId=getPreferences(MODE_PRIVATE).getString("resume_case","");
+        if(!getPreferences(MODE_PRIVATE).edit().putString("resume_case",next.id).commit())throw new IOException("Oturum başvurusu saklanamadı.");
+        publishSession(next,md,n,null,false);
+        if(!previousId.isEmpty()&&!previousId.equals(next.id))try{removeTree(EvidenceCase.caseDirectory(this,previousId));}catch(IOException ignored){}
+    }
+    void publishSession(EvidenceCase next,FfEngine.Meta md,int n,JSONObject saved,boolean recovered){
         evidence=next;meta=md;rawOwner=null;rawBitmap=null;rawFrame=-1;deintFrame=-1;preparedOwner=null;temporalOwner=null;temporalKey="";temporalRaw=null;Arrays.fill(preparedFiles,null);Arrays.fill(preparedKeys,"");Arrays.fill(preparedDetails,null);
-        if(previous!=null)try{removeTree(previous.dir);}catch(IOException ignored){}
         postUi(()->{
-            directOriginalFailed=false;loaded=true;frames=n;current=0;shownFrame=-1;trackAnchor=-1;crop=null;perspective=null;rotation=0;selectMask=false;viewer.cancelPerspective();viewer.selecting=false;masks.clear();maskPresentation=false;updateMaskControls();comparisonInfo.setVisibility(View.GONE);state.setText("");viewer.setImages(null,null,true);
-            timeline.setMax(n-1);timeline.setProgress(0);updateFrameText();finish("Video hazır");updateTimingControls();
-            if((profiles&~AutoTune.SLOW)==0&&value(bright)==0&&value(contrast)==0&&value(gamma)==0&&value(sharp)==0&&value(noise)==0){
-                setViewMode(0);requestPreview(true,false);
-            }else requestPreview(true,true);
+            directOriginalFailed=false;loaded=true;frames=n;current=0;shownFrame=-1;trackAnchor=-1;crop=null;perspective=null;rotation=0;selectMask=false;viewer.cancelPerspective();viewer.selecting=false;masks.clear();maskPresentation=false;
+            comparisonInfo.setVisibility(View.GONE);state.setText("");viewer.setImages(null,null,true);
+            if(recovered){profiles=0;selectedGoal=AnalysisPreset.NONE;speedIndex=fpsIndex=0;computeMode=ComputeBackend.AUTO;settingControls=true;try{for(SeekBar bar:new SeekBar[]{bright,contrast,gamma,sharp,noise})bar.setProgress(100);}finally{settingControls=false;}if(saved!=null)restoreSettings(saved,n);}
+            timeline.setMax(n-1);timeline.setProgress(current);updateMaskControls();updateProfiles();updateFrameText();finish(recovered?"Önceki inceleme doğrulandı":"Video hazır");updateTimingControls();
+            if(recovered&&saved!=null)setViewMode(clamp(saved.optInt("mode",0),0,2));
+            else if((profiles&~AutoTune.SLOW)==0&&value(bright)==0&&value(contrast)==0&&value(gamma)==0&&value(sharp)==0&&value(noise)==0)setViewMode(0);
+            else setViewMode(1);
+            requestPreview(true,false);
+            if(!recovered)Toast.makeText(this,"İnceleme cihazda saklanır. Kapatmak için Dosya Seç’e uzun basın.",Toast.LENGTH_LONG).show();
         });
+    }
+    static int clamp(int v,int lo,int hi){return Math.min(hi,Math.max(lo,v));}
+    static RectF sessionRect(JSONObject r)throws Exception{
+        if(r==null)return null;
+        float l=(float)r.getDouble("left"),t=(float)r.getDouble("top"),rr=(float)r.getDouble("right"),b=(float)r.getDouble("bottom");
+        if(!Float.isFinite(l)||!Float.isFinite(t)||!Float.isFinite(rr)||!Float.isFinite(b)||l<0||t<0||rr>1||b>1||rr<=l||b<=t)throw new IOException("Saklanan alan geçersiz.");
+        return new RectF(l,t,rr,b);
+    }
+    void restoreSettings(JSONObject s,int n){
+        current=clamp(s.optInt("frame",0),0,n-1);profiles=s.optInt("profiles",0);selectedGoal=clamp(s.optInt("goal",0),0,AnalysisPreset.MANUAL);
+        rotation=clamp(s.optInt("rotation",0)/90,0,3)*90;speedIndex=clamp(s.optInt("speed",0),0,PlaybackTiming.SPEEDS.length-1);fpsIndex=clamp(s.optInt("fps",0),0,PlaybackTiming.RATES.length-1);
+        computeMode=clamp(s.optInt("compute",ComputeBackend.AUTO),ComputeBackend.AUTO,ComputeBackend.GPU_FULL);
+        settingControls=true;try{String[] keys={"brightness","contrast","gamma","sharpness","noise"};SeekBar[] bars={bright,contrast,gamma,sharp,noise};for(int i=0;i<bars.length;i++)bars[i].setProgress(clamp(s.optInt(keys[i],0),-100,100)+100);}finally{settingControls=false;}
+        try{crop=sessionRect(s.optJSONObject("crop"));JSONArray a=s.optJSONArray("masks");if(a!=null&&a.length()<=256)for(int i=0;i<a.length();i++)masks.add(sessionRect(a.getJSONObject(i)));
+            JSONArray p=s.optJSONArray("perspective");if(p!=null&&p.length()==8&&crop!=null){float[] pts=new float[8];for(int i=0;i<8;i++)pts[i]=(float)p.getDouble(i);perspective=new Perspective(pts);}
+            maskPresentation=s.optBoolean("presentation",false)&&!masks.isEmpty();
+            trackAnchor=crop!=null&&!maskPresentation&&s.optInt("track_anchor",-1)==current?current:-1;
+        }catch(Exception invalid){crop=null;perspective=null;masks.clear();maskPresentation=false;trackAnchor=-1;}
+    }
+    final Runnable checkpointTask=this::checkpointNow;
+    void scheduleCheckpoint(){if(!loaded||destroyed)return;ui.removeCallbacks(checkpointTask);ui.postDelayed(checkpointTask,300);}
+    void checkpointNow(){
+        if(!loaded||destroyed||evidence==null)return;final EvidenceCase e=evidence;
+        try{
+            JSONObject data=new JSONObject().put("frame",current).put("profiles",profiles).put("goal",selectedGoal).put("rotation",rotation).put("speed",speedIndex).put("fps",fpsIndex).put("compute",computeMode).put("mode",viewer.mode)
+                .put("brightness",value(bright)).put("contrast",value(contrast)).put("gamma",value(gamma)).put("sharpness",value(sharp)).put("noise",value(noise)).put("presentation",maskPresentation).put("track_anchor",trackAnchor);
+            if(crop!=null)data.put("crop",Recipe.rectJson(crop));if(perspective!=null)data.put("perspective",perspective.json());
+            JSONArray m=new JSONArray();for(RectF bounds:masks)m.put(Recipe.rectJson(bounds));data.put("masks",m);
+            work.execute(()->{try{if(evidence==e&&e.dir.isDirectory())e.saveSettings(data);}catch(Exception ex){postUi(()->Toast.makeText(this,"Son oturum ayarları saklanamadı.",Toast.LENGTH_SHORT).show());}});
+        }catch(Exception ignored){}
+    }
+    void offerSession(){
+        String id=getPreferences(MODE_PRIVATE).getString("resume_case","");
+        work.execute(()->cleanupOrphans(id));if(id.isEmpty())return;
+        new AlertDialog.Builder(this).setTitle("Önceki inceleme")
+            .setMessage("Cihazda saklanan son incelemeyi, kaynak ve imzalı kayıt doğrulamasından sonra sürdürebilirsiniz. Yeni bir dosya açılırsa eski çalışma kopyası kaldırılır.")
+            .setPositiveButton("Sürdür",(d,w)->resumeSaved(id)).setNeutralButton("Şimdi değil",null).setNegativeButton("Sil",(d,w)->confirmDeleteSession(id)).show();
+    }
+    void cleanupOrphans(String active){
+        File root=new File(getFilesDir(),"cases");File[] list=root.listFiles();if(list==null)return;
+        boolean committed=false;try{committed=!active.isEmpty()&&new File(EvidenceCase.caseDirectory(this,active),EvidenceCase.SESSION).isFile();}catch(IOException ignored){}
+        for(File f:list)try{if(!f.getName().equals(active)&&!java.nio.file.Files.isSymbolicLink(f.toPath())&&f.getCanonicalFile().equals(EvidenceCase.caseDirectory(this,f.getName()))&&(committed||!new File(f,EvidenceCase.SESSION).isFile()))removeTree(f);}catch(IOException ignored){}
+    }
+    void resumeSaved(String id){
+        if(busy||loaded)return;start("Oturum doğrulanıyor…");
+        work.execute(()->{try{EvidenceCase.Recovered saved=EvidenceCase.recover(this,id,engine,this::report);engine.check();publishSession(saved.evidence,saved.meta,saved.frames,saved.settings,true);}
+        catch(Exception|OutOfMemoryError ex){postUi(()->fail(ex instanceof Exception?(Exception)ex:new IOException("Oturum için cihaz belleği yetersiz.")));}});
+    }
+    void sessionMenu(){
+        if(busy)return;String id=getPreferences(MODE_PRIVATE).getString("resume_case","");
+        if(id.isEmpty()){Toast.makeText(this,"Saklanan inceleme yok.",Toast.LENGTH_SHORT).show();return;}
+        if(!loaded){offerSession();return;}confirmDeleteSession(id);
+    }
+    void confirmDeleteSession(String id){
+        if(busy)return;new AlertDialog.Builder(this).setTitle("İncelemeyi kapat ve sil").setMessage("Yalnızca uygulamanın yerel çalışma kopyası, ayarları ve geçici çıktıları silinir. Orijinal dosya ve önceden dışa aktarılan doğrulama kayıtları etkilenmez.").setPositiveButton("Sil",(d,w)->deleteSession(id)).setNegativeButton("Vazgeç",null).show();
+    }
+    void deleteSession(String id){
+        if(busy)return;start("Yerel inceleme siliniyor…");ui.removeCallbacks(checkpointTask);
+        work.execute(()->{try{
+            removeTree(EvidenceCase.caseDirectory(this,id));if(!getPreferences(MODE_PRIVATE).edit().remove("resume_case").commit())throw new IOException("Oturum başvurusu temizlenemedi.");
+            evidence=null;meta=null;rawOwner=null;rawBitmap=null;rawFrame=-1;preparedOwner=null;temporalOwner=null;Arrays.fill(preparedFiles,null);Arrays.fill(preparedKeys,"");Arrays.fill(preparedDetails,null);
+            postUi(()->{loaded=false;frames=current=0;viewer.setImages(null,null,true);position.setText("Kare: —");comparisonInfo.setVisibility(View.GONE);timeline.setMax(0);crop=null;perspective=null;trackAnchor=-1;masks.clear();maskPresentation=false;updateMaskControls();finish("Yerel inceleme silindi");});
+        }catch(Exception ex){postUi(()->{loaded=false;evidence=null;viewer.setImages(null,null,true);fail(ex);});}});
+    }
+    void buildFastIndex(){
+        if(!loaded||busy)return;final EvidenceCase e=evidence;final FfEngine.Meta m=meta;final int total=frames;
+        new AlertDialog.Builder(this).setTitle("Doğrulanmış hızlı kare dizini").setMessage("Video bir kez baştan sona çözülür. Her kaynak karenin RGB piksel SHA-256 değeri saklanır. Sonraki uzak kare erişimleri bu değerlerle doğrulanır. Uzun videolarda hazırlık zaman alabilir; kaynak değişmez.").setPositiveButton("Hazırla",(d,w)->{
+            start("Hızlı kare dizini hazırlanıyor…");
+            work.execute(()->{File hashes=new File(e.dir,FfEngine.FAST_HASH_FILE);try{
+                e.verifyOriginal(engine,(f,l)->report(.1*f,l));engine.buildFrameHashes(e.source,m,total,hashes,e.diagnostic,(f,l)->report(.1+.8*f,l));
+                JSONObject hash=EvidenceCase.digest(hashes,engine,null);e.append("FAST_INDEX_CREATED",new JSONObject().put("frames",total).put("algorithm","decoded_rgb24_sha256").put("digest",hash));
+                postUi(()->{finish("Hızlı kare dizini hazır");requestPreview(false,false);});
+            }catch(Exception|OutOfMemoryError ex){hashes.delete();postUi(()->{if(engine.cancelled){finish("Hızlı dizin iptal edildi");requestPreview(false,false);}else fail(ex instanceof Exception?(Exception)ex:new IOException("Hızlı dizin için bellek yetersiz."));});}});
+        }).setNegativeButton("Vazgeç",null).show();
     }
     static String fmt(double n){return Double.isFinite(n)?String.format(Locale.US,"%.3f",n):"—";}
     void updateFrameText(){if(!loaded)return;if(trackAnchor>=0&&trackAnchor!=current){trackAnchor=-1;updateMaskControls();Toast.makeText(this,"Kare değişti: Takip için bu karede yeni hedef seçin.",Toast.LENGTH_SHORT).show();}try{FfEngine.At at=FfEngine.frameAt(evidence.indexBin,current);position.setText("Kare "+(current+1)+"/"+frames+"  •  "+fmt(at.pts)+" sn"+(at.key?"  •  Keyframe":""));}catch(Exception e){position.setText("Kare "+(current+1)+"/"+frames);}}
     void move(int delta){if(!loaded||busy)return;current=Math.max(0,Math.min(frames-1,current+delta));timeline.setProgress(current);updateFrameText();requestPreview(false,false);}
-    void seekExact(){EditText input=new EditText(this);input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);input.setHint("1 – "+frames);new AlertDialog.Builder(this).setTitle("Kare numarası").setView(input).setPositiveButton("Git",(d,w)->{try{int n=Integer.parseInt(input.getText().toString());if(n>=1&&n<=frames){current=n-1;timeline.setProgress(current);updateFrameText();requestPreview(false,false);}}catch(Exception ignored){}}).setNegativeButton("Vazgeç",null).show();}
+    void seekExact(){EditText input=new EditText(this);input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);input.setHint("1 – "+frames);new AlertDialog.Builder(this).setTitle("Kare numarası").setView(input).setPositiveButton("Git",(d,w)->{try{int n=Integer.parseInt(input.getText().toString());if(n>=1&&n<=frames){current=n-1;timeline.setProgress(current);updateFrameText();requestPreview(false,false);}}catch(Exception ignored){}}).setNeutralButton(new File(evidence.dir,FfEngine.FAST_HASH_FILE).isFile()?"Dizini yenile":"Hızlı dizin",(d,w)->buildFastIndex()).setNegativeButton("Vazgeç",null).show();}
     void select(boolean mask){
         if(!loaded||busy)return;cancelFilterRestart();viewer.cancelPerspective();stopPlayback();if(shownFrame!=current||viewer.original==null){Toast.makeText(this,"Kare hazırlanıyor.",Toast.LENGTH_SHORT).show();return;}
         if(crop!=null||rotation!=0){new AlertDialog.Builder(this).setMessage("Alan seçimi tam, döndürülmemiş kare üzerinde yapılır. Önce kırpmayı kaldırın ve döndürmeyi 0° konumuna getirin.").setPositiveButton("Tamam",null).show();return;}
@@ -447,6 +532,7 @@ public final class MainActivity extends Activity {
         rawOwner=null;rawFrame=-1;deintFrame=-1;rawBitmap=null;
         rawPng=previewCache.get(e,in.ec.source,in.md,in.frame,in.total,in.ec.dir,in.ec.diagnostic);
         rawBitmap=bitmap(rawPng);rawFrame=in.frame;rawOwner=in.ec;
+        if(previewCache.verifiedNewWindow)in.ec.append("FAST_FRAME_WINDOW_VERIFIED",new JSONObject().put("first_frame_zero_based",previewCache.verifiedFirst).put("last_frame_zero_based",previewCache.verifiedLast).put("algorithm","decoded_rgb24_sha256"));
     }
     Recipe resolve(Input in,FfEngine e)throws Exception{
         ensureRaw(in,e);AutoTune.Stats st=(in.flags&(AutoTune.AUTO|AutoTune.DETAIL|AutoTune.PLATE|AutoTune.PERSON|AutoTune.VEHICLE|AutoTune.TEXT|AutoTune.HORIZONTAL|AutoTune.VERTICAL))!=0?AutoTune.analyze(rawBitmap,in.crop):AutoTune.NEUTRAL;
@@ -507,7 +593,7 @@ public final class MainActivity extends Activity {
         int resume=reveal&&!reset?(videoVisible?playback.getCurrentPosition():filterResumeMs):-1;
         cancelFilterRestart();stopPlayback();if(resume<0&&playRequested&&!videoVisible)updatePlayColor(false);revision++;
         if(resume>=0&&loaded&&!busy){if(viewer.mode==0)setViewMode(1);filterResumeMs=resume;updatePlayColor(true);progressLabel.setText("Filtreli oynatma güncelleniyor…");ui.postDelayed(filterRestart,500);return;}resetPreviewZoom|=reset;if(reveal&&viewer.mode==0&&!viewer.selecting)setViewMode(1);
-        if(!loaded||busy)return;ui.removeCallbacks(previewTask);ui.postDelayed(previewTask,70);
+        if(!loaded||busy)return;scheduleCheckpoint();ui.removeCallbacks(previewTask);ui.postDelayed(previewTask,70);
     }
     void runPreview(){
         if(!loaded||busy||videoVisible||previewRunning||destroyed)return;
@@ -787,7 +873,7 @@ public final class MainActivity extends Activity {
     void stopPlayback(){
         if(!videoVisible)return;videoVisible=false;playingDirect=false;media.hide();viewer.applyViewport(playback.viewport());playback.close();returnFrame.setVisibility(View.GONE);playbackLabels.setVisibility(View.GONE);viewer.setVisibility(View.VISIBLE);exitFullscreen();updateFrameText();updatePlayColor(false);
     }
-    @Override protected void onPause(){if(playback!=null){media.hide();playback.hostPause();}super.onPause();}
+    @Override protected void onPause(){if(playback!=null){media.hide();playback.hostPause();}ui.removeCallbacks(checkpointTask);checkpointNow();super.onPause();}
     @Override protected void onResume(){super.onResume();if(playback!=null)playback.hostResume();}
     void savePrepared(Uri target,File file,JSONObject details){
         if(!file.isFile()||!loaded||busy)return;final EvidenceCase ec=evidence;start("MP4 ve kaynak doğrulanıyor…");
@@ -830,7 +916,8 @@ public final class MainActivity extends Activity {
             postUi(()->finish(verified?"Doğrulama kaydı kaydedildi ve doğrulandı":"Doğrulama kaydı aktarıldı • hedef hash okunamadı"));
         }catch(Exception e){postUi(()->fail(new IOException("Doğrulama aktarımı tamamlanmadı; hedef eksik olabilir. Yerel kayıt korundu. "+e.getMessage(),e)));}});
     }
-    static void removeTree(File f)throws IOException{if(f.isDirectory()){File[] children=f.listFiles();if(children!=null)for(File child:children)removeTree(child);}if(f.exists()&&!f.delete())throw new IOException("Geçici dosya silinemedi: "+f.getName());}
+    static void removeTree(File f)throws IOException{if(f.isDirectory()&&!java.nio.file.Files.isSymbolicLink(f.toPath())){File[] children=f.listFiles();if(children!=null)for(File child:children)removeTree(child);}if(f.exists()&&!f.delete())throw new IOException("Geçici dosya silinemedi: "+f.getName());}
     void postUi(Runnable task){ui.post(()->{if(!destroyed)task.run();});}
-    @Override public void onDestroy(){stopPlayback();if(playback!=null)playback.dispose();destroyed=true;ui.removeCallbacksAndMessages(null);engine.cancel();previewEngine.cancel();work.execute(()->{try{if(evidence!=null)removeTree(evidence.dir);}catch(IOException ignored){}});work.shutdown();super.onDestroy();}
+    @Override public void onDestroy(){stopPlayback();if(playback!=null)playback.dispose();destroyed=true;ui.removeCallbacksAndMessages(null);engine.cancel();previewEngine.cancel();work.execute(()->{try{if(evidence!=null)evidence.pruneDerived();}catch(IOException ignored){}});super.onDestroy();}
 }
+

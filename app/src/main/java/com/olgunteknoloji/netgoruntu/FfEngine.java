@@ -46,12 +46,16 @@ final class FfEngine {
         for(String f:new String[]{"",force}){if(start!=null&&f.isEmpty())break;try{
             StringBuilder b=new StringBuilder();ArrayList<String>a=new ArrayList<>(Arrays.asList("-v","warning","-show_format","-show_streams","-show_chapters","-show_programs","-of","json"));a.addAll(input(file,f));
             run(ffprobe,a,diagnostic,l->{if(b.length()<24_000_000)b.append(l).append('\n');else throw new IOException("Metadata sınırı aşıldı.");},true);
-            JSONObject j=new JSONObject(b.toString());Meta m=new Meta();m.json=j;m.force=f;JSONObject fmt=j.optJSONObject("format");if(fmt!=null){m.container=fmt.optString("format_name");m.duration=num(fmt,"duration");m.start=num(fmt,"start_time");}
-            JSONArray streams=j.optJSONArray("streams");if(streams!=null)for(int i=0;i<streams.length();i++){JSONObject s=streams.getJSONObject(i);String kind=s.optString("codec_type");if(kind.equals("audio"))m.audio=true;if(kind.equals("video")&&m.width==0){m.width=s.optInt("width");m.height=s.optInt("height");m.codec=s.optString("codec_name");m.interlaced=Arrays.asList("tt","bb","tb","bt").contains(s.optString("field_order"));m.fps=ratio(s.optString("avg_frame_rate"));if(!Double.isFinite(m.fps)||m.fps<=0)m.fps=ratio(s.optString("r_frame_rate"));if(!Double.isFinite(m.duration))m.duration=num(s,"duration");if(!Double.isFinite(m.start))m.start=num(s,"start_time");}}
+            JSONObject j=new JSONObject(b.toString());Meta m=metaFromJson(j,f);
             if(m.width<=0||m.height<=0)throw new IOException("Video akışı saptanamadı.");
             EvidenceCase.write(metadata,j.toString(2));return m;
         }catch(Exception e){check();start=e;if(force.isEmpty())break;}}
         throw new IOException("Kayıt bu çözümleyici ile açılamadı. Özel/şifreli veya ağır hasarlı kayıt olabilir.",start);
+    }
+    static Meta metaFromJson(JSONObject j,String f)throws Exception{
+        Meta m=new Meta();m.json=j;m.force=f;JSONObject fmt=j.optJSONObject("format");if(fmt!=null){m.container=fmt.optString("format_name");m.duration=num(fmt,"duration");m.start=num(fmt,"start_time");}
+            JSONArray streams=j.optJSONArray("streams");if(streams!=null)for(int i=0;i<streams.length();i++){JSONObject s=streams.getJSONObject(i);String kind=s.optString("codec_type");if(kind.equals("audio"))m.audio=true;if(kind.equals("video")&&m.width==0){m.width=s.optInt("width");m.height=s.optInt("height");m.codec=s.optString("codec_name");m.interlaced=Arrays.asList("tt","bb","tb","bt").contains(s.optString("field_order"));m.fps=ratio(s.optString("avg_frame_rate"));if(!Double.isFinite(m.fps)||m.fps<=0)m.fps=ratio(s.optString("r_frame_rate"));if(!Double.isFinite(m.duration))m.duration=num(s,"duration");if(!Double.isFinite(m.start))m.start=num(s,"start_time");}}
+        return m;
     }
     int index(File file,Meta m,File binary,File text,File diag,Progress progress)throws Exception {
         final int[] count={0},lastKey={-1};final double[] first={Double.NaN},last={Double.NaN};
@@ -86,10 +90,77 @@ final class FfEngine {
         run(ffmpeg,a,diag,l->{if(l.startsWith("frame=")){double n=numeric(l.substring(6).trim());if(Double.isFinite(n))progress.update(Math.min(1,n/count),"Yakın kaynak kareler çözülüyor");}},false);
         for(int i=0;i<count;i++)if(!new File(directory,String.format(Locale.US,"frame-%03d.png",i)).isFile())throw new IOException("Yakın kare dizisi eksik.");
     }
+    /** SHA-256 on the RGB24 pixels of every source frame, in decode order.
+     * An optional one-time full decode buys verified random access on long clips. */
+    static final String FAST_HASH_FILE="source-rgb.sha256";
+    static byte[] pixelHash(String line,int expectedSize)throws IOException{
+        if(line.startsWith("#")||line.trim().isEmpty())return null;
+        String[] f=line.trim().split("\\s*,\\s*");
+        if(f.length!=6)throw new IOException("Kare hash kaydı biçimi geçersiz.");
+        try{
+            if(Integer.parseInt(f[4])!=expectedSize||!f[5].matches("[0-9a-fA-F]{64}"))throw new IOException("Kare boyutu/hash uyuşmuyor.");
+            byte[] result=new byte[32];for(int i=0;i<32;i++)result[i]=(byte)Integer.parseInt(f[5].substring(2*i,2*i+2),16);return result;
+        }catch(NumberFormatException e){throw new IOException("Kare hash kaydı geçersiz.",e);}
+    }
+    void buildFrameHashes(File source,Meta m,int total,File dest,File diag,Progress progress)throws Exception{
+        long size=(long)m.width*m.height*3;if(size<=0||size>Integer.MAX_VALUE)throw new IOException("Kare boyutu güvenli sınır dışında.");
+        File temporary=new File(dest.getParentFile(),dest.getName()+".tmp");
+        if(temporary.exists()&&!temporary.delete())throw new IOException("Geçici dizin yenilenemedi.");
+        int[] n={0};boolean success=false;
+        try{
+            ArrayList<String> a=ffInput(source,m.force);
+            a.addAll(Arrays.asList("-filter_threads","1","-map","0:v:0","-an","-vf","format=rgb24","-c:v","rawvideo","-pix_fmt","rgb24","-threads","1","-fps_mode","passthrough","-f","framehash","-hash","sha256","pipe:1"));
+            try(FileOutputStream out=new FileOutputStream(temporary)){
+                run(ffmpeg,a,diag,line->{byte[] bytes=pixelHash(line,(int)size);if(bytes!=null){
+                    if(n[0]>=total)throw new IOException("Kaynak kare sayısı değişti.");out.write(bytes);n[0]++;
+                    if(n[0]%24==0)progress.update(n[0]/(double)total,"Kaynak kare hashleri • "+n[0]+"/"+total);
+                }},false);
+                if(n[0]!=total)throw new IOException("Hash dizini kare sayısı uyuşmuyor.");out.getFD().sync();
+            }
+            check();if(!temporary.renameTo(dest))throw new IOException("Hızlı dizin kaydedilemedi.");
+            success=true;progress.update(1,"Kare hash dizini hazır");
+        }finally{if(!success)temporary.delete();}
+    }
+    /** Seek only as an optimization. The decoded RGB24 stream is split to PNG and
+     * a SHA-256 framehash output. Every emitted frame must match the independently
+     * full-decoded source index, or all fast result files are rejected. */
+    boolean verifiedRange(File source,Meta m,File index,File hashes,int lo,int hi,File directory,File diag)throws Exception{
+        check();int count=hi-lo+1;
+        if(lo<120||!index.isFile()||!hashes.isFile()||hashes.length()!=index.length()/RECORD*32L||index.length()%RECORD!=0||count<1||count>7)return false;
+        long size=(long)m.width*m.height*3;if(size<=0||size>Integer.MAX_VALUE)return false;
+        At first=frameAt(index,lo),last=frameAt(index,hi);
+        if(first.keyIndex<0||first.keyIndex>=lo||!Double.isFinite(first.pts)||!Double.isFinite(last.pts))return false;
+        At anchor=frameAt(index,first.keyIndex);
+        if(anchor.index>0){At previous=frameAt(index,anchor.index-1);if(previous.keyIndex>=0)anchor=frameAt(index,previous.keyIndex);}
+        if(anchor.index<=0||!Double.isFinite(anchor.pts)||anchor.pts<0||anchor.pts>=first.pts)return false;
+        double prior=Double.NEGATIVE_INFINITY;
+        for(int i=lo;i<=hi;i++){At f=frameAt(index,i);if(!Double.isFinite(f.pts)||f.pts<=prior)return false;prior=f.pts;}
+        // The small tolerance accommodates ffprobe's six-decimal timestamp display.
+        String lower=String.format(Locale.US,"%.7f",first.pts-.0000006),upper=String.format(Locale.US,"%.7f",last.pts+.0000006);
+        ArrayList<String> a=ffInput(source,m.force);
+        int input=a.indexOf("-i");a.addAll(input,Arrays.asList("-copyts","-seek_timestamp","1","-ss",String.format(Locale.US,"%.6f",anchor.pts),"-noaccurate_seek"));
+        String graph="[0:v:0]select=between(t\\,"+lower+"\\,"+upper+"),format=rgb24,split=2[png][proof]";
+        a.addAll(Arrays.asList("-filter_complex_threads","1","-filter_complex",graph,"-map","[png]","-an","-frames:v",Integer.toString(count),"-fps_mode","passthrough","-c:v","png","-pix_fmt","rgb24","-threads","1","-start_number","0","-f","image2",new File(directory,"frame-%03d.png").getAbsolutePath(),
+            "-map","[proof]","-an","-frames:v",Integer.toString(count),"-fps_mode","passthrough","-c:v","rawvideo","-pix_fmt","rgb24","-threads","1","-f","framehash","-hash","sha256","pipe:1"));
+        boolean valid=false;int[] n={0};
+        try(RandomAccessFile expected=new RandomAccessFile(hashes,"r")){
+            expected.seek(32L*lo);
+            run(ffmpeg,a,diag,line->{byte[] bytes=pixelHash(line,(int)size);if(bytes!=null){
+                if(n[0]>=count)throw new IOException("Hızlı erişim fazladan kare üretti.");
+                byte[] reference=new byte[32];expected.readFully(reference);
+                if(!java.security.MessageDigest.isEqual(reference,bytes))throw new IOException("Hızlı erişim piksel hash uyuşmazlığı.");n[0]++;
+            }},false);
+            valid=n[0]==count;
+            for(int i=0;i<count;i++){File f=new File(directory,String.format(Locale.US,"frame-%03d.png",i));valid&=f.isFile()&&f.length()>0;}
+            check();return valid;
+        }catch(Exception failure){check();return false;}
+        finally{if(!valid)for(int i=0;i<count;i++)new File(directory,String.format(Locale.US,"frame-%03d.png",i)).delete();}
+    }
     /** Worker-only, bounded disk cache. Each window is decoded in exact source
      * frame order, never by estimated timestamps. No additional Bitmaps retained. */
     static final class PreviewCache {
         private File owner; private int first=-1,last=-1;
+        boolean verifiedNewWindow; int verifiedFirst=-1,verifiedLast=-1;
         static int capacity(int w,int h,long free){
             long perFrame=(long)w*h*4+65536, budget=Math.min(48L<<20,Math.max(0,free-(64L<<20)));
             if(w<=0||h<=0||perFrame<=0)return 1;
@@ -102,16 +173,18 @@ final class FfEngine {
         }
         private File frame(File dir,int offset){return new File(dir,String.format(Locale.US,"frame-%03d.png",offset));}
         File get(FfEngine engine,File source,Meta m,int index,int total,File caseDir,File diag)throws Exception{
-            engine.check();if(index<0||index>=total)throw new IOException("Kare aralık dışında.");
+            engine.check();verifiedNewWindow=false;if(index<0||index>=total)throw new IOException("Kare aralık dışında.");
             File dir=new File(caseDir,"preview-cache");int count=Math.min(total,capacity(m.width,m.height,caseDir.getUsableSpace()));
             if(!caseDir.equals(owner)){owner=caseDir;first=last=-1;}
             if(index>=first&&index<=last){File hit=frame(dir,index-first);if(hit.isFile()&&hit.length()>0)return hit;}
-            if(count>=3&&(dir.isDirectory()||dir.mkdir())){
+            boolean proofAvailable=new File(caseDir,FAST_HASH_FILE).isFile();
+            if((count>=3||proofAvailable&&caseDir.getUsableSpace()>(64L<<20)+(long)m.width*m.height*4)&&(dir.isDirectory()||dir.mkdir())){
                 try{
                     clear(dir);int lo=Math.max(0,Math.min(index-count/2,total-count)),hi=lo+count-1;
-                    engine.extractRange(source,m,lo,hi,"null",dir,diag,(f,l)->{});
+                    boolean verified=engine.verifiedRange(source,m,new File(caseDir,"frame-index.bin"),new File(caseDir,FAST_HASH_FILE),lo,hi,dir,diag);
+                    if(!verified){clear(dir);engine.extractRange(source,m,lo,hi,"null",dir,diag,(f,l)->{});}
                     long bytes=0;for(int i=0;i<count;i++){File f=frame(dir,i);if(!f.isFile()||f.length()<=0)throw new IOException("Eksik kare");bytes+=f.length();}
-                    if(bytes<=48L*1024*1024){first=lo;last=hi;return frame(dir,index-lo);}
+                    if(bytes<=48L*1024*1024){first=lo;last=hi;verifiedNewWindow=verified;verifiedFirst=lo;verifiedLast=hi;return frame(dir,index-lo);}
                     clear(dir);
                 }catch(Exception error){engine.check();try{clear(dir);}catch(IOException ignored){first=last=-1;}}
             }
@@ -355,3 +428,4 @@ final class FfEngine {
     }
 
 }
+

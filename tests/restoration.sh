@@ -4,11 +4,14 @@ cd "$(dirname "$0")/.."
 D="$(mktemp -d)"; trap 'rm -rf "$D"' EXIT
 SRC=app/src/main/java/com/olgunteknoloji/netgoruntu
 mkdir -p "$D/classes"
-SOURCES=(tests/android/graphics/RectF.java tests/host-stubs/org/json/*.java tests/temporal-stubs/android/content/Context.java tests/temporal-stubs/android/content/pm/ApplicationInfo.java tests/temporal-stubs/com/olgunteknoloji/netgoruntu/EvidenceCase.java "$SRC/TemporalFusion.java" "$SRC/Restoration.java" "$SRC/ComputeBackend.java" "$SRC/TargetTrack.java" "$SRC/SuperResolution.java" "$SRC/TemporalMatroska.java" "$SRC/Recipe.java" "$SRC/Perspective.java" "$SRC/DetailMode.java" "$SRC/PlaybackTiming.java" "$SRC/FfEngine.java" tests/com/olgunteknoloji/netgoruntu/RestorationTest.java)
+SOURCES=(tests/android/graphics/RectF.java tests/host-stubs/org/json/*.java tests/temporal-stubs/android/content/Context.java tests/temporal-stubs/android/content/pm/ApplicationInfo.java tests/temporal-stubs/com/olgunteknoloji/netgoruntu/EvidenceCase.java "$SRC/TemporalFusion.java" "$SRC/Restoration.java" "$SRC/ComputeBackend.java" "$SRC/TargetTrack.java" "$SRC/SuperResolution.java" "$SRC/TemporalMatroska.java" "$SRC/Recipe.java" "$SRC/Perspective.java" "$SRC/DetailMode.java" "$SRC/PlaybackTiming.java" "$SRC/FfEngine.java" tests/com/olgunteknoloji/netgoruntu/RestorationTest.java tests/com/olgunteknoloji/netgoruntu/FastSeekTest.java)
 if command -v javac >/dev/null; then javac -d "$D/classes" "${SOURCES[@]}"
 else java -m jdk.compiler/com.sun.tools.javac.Main -d "$D/classes" "${SOURCES[@]}"; fi
 FF="$(command -v "${FFMPEG:-ffmpeg}")"; FP="$(command -v "${FFPROBE:-ffprobe}")"
 if ! java -cp "$D/classes" com.olgunteknoloji.netgoruntu.RestorationTest "$D" "$FF" "$FP"; then cat "$D/restore.log" 2>/dev/null || true; exit 1; fi
+mkdir -p "$D/fast-seek"
+"$FF" -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=320x180:rate=15 -frames:v 240 -c:v libx264 -g 30 -bf 3 -pix_fmt yuv420p -threads 2 "$D/fast-seek/long.mp4"
+if ! java -cp "$D/classes" com.olgunteknoloji.netgoruntu.FastSeekTest "$D/fast-seek" "$FF" "$FP"; then cat "$D/fast-seek/seek.log" 2>/dev/null || true; exit 1; fi
 python3 - "$D" "$FP" <<'PY'
 import json,pathlib,subprocess,sys
 d=pathlib.Path(sys.argv[1]);fp=sys.argv[2]

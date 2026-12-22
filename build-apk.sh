@@ -10,7 +10,7 @@ rm -rf build/classes build/dex build/gen build/native
 mkdir -p build/classes build/dex build/gen build/native/lib build/native/assets/licenses
 rm -f build/classes.zip build/unsigned.apk build/aligned.apk build/resources.zip
 "$TOOLS/aapt2" compile --dir app/src/main/res -o build/resources.zip
-"$TOOLS/aapt2" link -I "$JAR" --manifest app/src/main/AndroidManifest.xml --java build/gen --version-code 27 --version-name 4.4.0 -o build/unsigned.apk build/resources.zip
+"$TOOLS/aapt2" link -I "$JAR" --manifest app/src/main/AndroidManifest.xml --java build/gen --version-code 28 --version-name 4.5.0 -o build/unsigned.apk build/resources.zip
 if command -v javac >/dev/null; then
   javac -encoding UTF-8 -source 8 -target 8 -classpath "$JAR" -d build/classes $(find app/src/main/java build/gen -name '*.java')
 else
@@ -37,3 +37,4 @@ fi
 "$TOOLS/apksigner" sign --v2-signing-enabled true --v3-signing-enabled true --ks "$SIGNING_KEYSTORE" --ks-key-alias "$SIGNING_ALIAS" --ks-pass "pass:$SIGNING_PASSWORD" --key-pass "pass:$SIGNING_PASSWORD" --out "$OUTPUT" build/aligned.apk
 "$TOOLS/apksigner" verify --verbose --print-certs "$OUTPUT"
 "$TOOLS/aapt2" dump badging "$OUTPUT" | sed -n '1,22p'
+
