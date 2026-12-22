@@ -74,6 +74,62 @@ public final class ComputeBackendTest {
         try{ComputeBackend.diagnose(()->cancelling,()->{if(cancel[0])throw new java.io.IOException("cancel");},(f,l)->{if(f>=.2)cancel[0]=true;});}
         catch(java.io.IOException e){stopped=true;}require(stopped&&cancelling.closed,"cancelled diagnostic leaked GPU");
         System.out.println("PASS full-pixel validation, hidden corruption fallback, 15% auto margin, diagnostic success/unsupported/mismatch/cancellation");
+        // Device calibration is reusable only within the same driver/observed thermal state and TTL.
+        final int[] thermal={0};final long[] time={10000};
+        ComputeBackend.Control control=new ComputeBackend.Control(()->thermal[0],()->time[0]);
+        Fake calibratedDevice=new Fake(-1);
+        ComputeBackend.Diagnostic calibrated=ComputeBackend.diagnose(()->calibratedDevice,()->{},(f,l)->{},control);
+        require(calibrated.calibrated&&calibrated.thermalBefore==0&&calibrated.thermalAfter==0&&control.lookup("test device",0,128,31)!=null,"diagnostic cache not seeded");
+        require(control.lookup("test device",0,256,7)!=null,"diagnostic short kernel measurement lost");
+        // Deterministic policy inputs, not invented device speed measurements.
+        control.remember("test device",0,0,new ComputeBackend.Measure(128,31,1000,500,5));
+        Fake reuse=new Fake(-1);
+        try(ComputeBackend.Session session=new ComputeBackend.Session(ComputeBackend.AUTO,()->reuse,control)){
+            session.prepare(16384,()->{});
+            require(session.active()&&reuse.calls==4&&session.reason.contains("önbelleği"),"cached automatic GPU decision or startup selftest");
+        }
+        control.remember("test device",0,0,new ComputeBackend.Measure(128,31,1000,950,5));
+        Fake reuseCpu=new Fake(-1);
+        try(ComputeBackend.Session session=new ComputeBackend.Session(ComputeBackend.AUTO,()->reuseCpu,control)){
+            session.prepare(16384,()->{});
+            require(!session.active()&&reuseCpu.calls==4&&reuseCpu.closed&&session.reason.contains("CPU seçildi"),"cached CPU decision");
+        }
+        require(control.lookup("other renderer",0,128,31)==null,"renderer mismatch reused");
+        control.remember("test device",0,0,new ComputeBackend.Measure(128,31,1000,500,5));
+        time[0]+=ComputeBackend.CALIBRATION_TTL_NS;
+        require(control.lookup("test device",0,128,31)==null,"expired cache reused");
+        control.remember("test device",0,0,new ComputeBackend.Measure(128,31,1000,500,5));
+        thermal[0]=1;control.status();thermal[0]=0;control.status();
+        require(control.lookup("test device",0,128,31)==null,"transient observed thermal change did not invalidate cache");
+        thermal[0]=-1;control.status();require(!control.remember("test device",-1,-1,new ComputeBackend.Measure(128,31,1000,500,5)),"unknown thermal cached");
+        // Severe heat before GPU initialization: never open the GPU.
+        thermal[0]=3;
+        try(ComputeBackend.Session session=new ComputeBackend.Session(ComputeBackend.GPU_FULL,()->{throw new AssertionError("hot GPU opened");},control)){
+            Restoration.Output o=Restoration.restore(a,w,h,roi,flags,1,90,4,()->{},session);
+            require(session.cpu.get()>0&&session.gpu.get()==0&&Arrays.equals(baseline.pixels,o.pixels)&&session.reason.contains("Termal"),"severe thermal CPU path");
+        }
+        thermal[0]=0;
+        final int[] gpuCalls={0};final boolean[] closed={false};
+        ComputeBackend.Factory heat=()->new ComputeBackend.Device(){
+            public String description(){return "test device";}
+            public int[] axis(int[] v,int[] k,int x,int y,int dx,int dy)throws Exception{
+                int[] out=ComputeBackend.cpu(v,k,x,y,dx,dy,()->{});
+                if(++gpuCalls[0]==12)thermal[0]=3;return out;
+            }
+            public void close(){closed[0]=true;}
+        };
+        try(ComputeBackend.Session session=new ComputeBackend.Session(ComputeBackend.GPU_FULL,heat,control)){
+            Restoration.Output o=Restoration.restore(a,w,h,roi,flags,1,90,4,()->{},session);
+            require(closed[0]&&session.failed&&session.discarded>0&&session.gpu.get()==0&&Arrays.equals(baseline.pixels,o.pixels),"mid-frame thermal fallback");
+        }
+        thermal[0]=4;boolean critical=false;
+        try(ComputeBackend.Session session=new ComputeBackend.Session(ComputeBackend.CPU,null,control)){
+            Restoration.restore(a,w,h,roi,flags,1,90,4,()->{},session);
+        }catch(ComputeBackend.ThermalStop e){critical=true;}
+        require(critical&&Arrays.equals(a,before),"critical heat did not abort cleanly");
+        critical=false;try{ComputeBackend.diagnose(()->{throw new AssertionError("critical GPU opened");},()->{},(f,l)->{},control);}catch(ComputeBackend.ThermalStop e){critical=true;}
+        require(critical,"critical diagnostic did not stop");
+        System.out.println("PASS calibration lifetime, renderer and thermal invalidation, mandatory startup selftest, hot GPU refusal, mid-frame CPU retry, critical abort");
         boolean bound=false;try{ComputeBackend.safe(new int[]{Integer.MAX_VALUE},new int[]{2});}catch(IllegalArgumentException e){bound=true;}require(bound,"overflow guard");
         System.out.println("PASS exact CPU/GPU test backend, signed Q10, init/dispatch verification, full-frame CPU retry, resource release, CPU/Auto selection");
     }

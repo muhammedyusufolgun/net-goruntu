@@ -22,6 +22,7 @@ public final class MainActivity extends Activity {
     static final int OPEN=41,SAVE=42,SAVE_RECEIPT=43;
     static final int DARK=0xff0f2541,BLUE=0xff0284c7,INK=0xff24364a,MUTED=0xff64748b,BG=0xfff8fafc,BORDER=0xffdbe3ed,GREEN=0xffdcfce7,RED=0xffdc2626;
     final ExecutorService work=Executors.newSingleThreadExecutor();final Handler ui=new Handler(Looper.getMainLooper());
+    final ComputeBackend.Control computeControl=new ComputeBackend.Control(this::deviceThermalStatus);
     FfEngine engine,previewEngine;EvidenceCase evidence;FfEngine.Meta meta;
     int frames,current,rotation,profiles,speedIndex,fpsIndex,computeMode=ComputeBackend.AUTO;boolean playRequested,timingResumePending;boolean loaded,busy,selectMask,maskPresentation,previewRunning,resetPreviewZoom,settingControls;volatile boolean destroyed;
     long revision,progressLast;RectF crop;Perspective perspective;File pendingReceipt;JSONObject pendingSaveDetails;final JSONObject[] preparedDetails=new JSONObject[4];final ArrayList<RectF> masks=new ArrayList<>();
@@ -162,7 +163,7 @@ public final class MainActivity extends Activity {
         Button compute=button("İşlemci: Otomatik",false,()->{if(!busy){computeMode=ComputeBackend.cycle(computeMode);updateProfiles();requestPreview(false,true);}});
         compute.setMaxLines(1);compute.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,TypedValue.COMPLEX_UNIT_SP);
         compute.setOnLongClickListener(v->{new AlertDialog.Builder(this).setTitle("İşlemci seçimi")
-            .setMessage("Otomatik: küçük alanlarda CPU; büyük alanlarda dört yönlü ölçümde GPU süresi CPU'dan en az %15 düşükse GPU. CPU: yalnız referans hesaplama. GPU: örneklemeli doğrulama. GPU / Tam kontrol: her geçişte bütün sonuçları CPU ile birebir karşılaştırır; daha yavaş olabilir. Hata halinde ilgili kare CPU ile baştan işlenir. Yalnız optik kurtarma geçişlerini etkiler.")
+            .setMessage("Otomatik: küçük alanlarda CPU; büyük alanlarda dört yönlü ölçümde GPU süresi CPU'dan en az %15 düşükse GPU. CPU: yalnız referans hesaplama. GPU: örneklemeli doğrulama. GPU / Tam kontrol: her geçişte bütün sonuçları CPU ile birebir karşılaştırır; daha yavaş olabilir. Hata halinde ilgili kare CPU ile baştan işlenir. Cihaz testindeki başarılı ölçümler 5 dakika, aynı sürücü ve termal durumda kullanılabilir. Ciddi termal durumda GPU seçilmez; kritik durumda kurtarma durur. Yalnız optik kurtarma geçişlerini etkiler.")
             .setPositiveButton("Tamam",null).show();return true;});
         computeButtons.add(compute);add(p,compute,38);space(p,5);
     }
@@ -274,7 +275,7 @@ public final class MainActivity extends Activity {
         if(wasPlaying)prepareVideo(false,mode,resume);
     }
     int viewHeight(){int h=getResources().getConfiguration().screenHeightDp;return dp(Math.max(86,Math.min(250,Math.round(h*(h<470?.29f:.34f)))));}
-    @Override public void onCreate(Bundle saved){super.onCreate(saved);engine=new FfEngine(this,AndroidGpu::open);previewEngine=new FfEngine(this,AndroidGpu::open);build();controls();}
+    @Override public void onCreate(Bundle saved){super.onCreate(saved);engine=new FfEngine(this,AndroidGpu::open,computeControl);previewEngine=new FfEngine(this,AndroidGpu::open,computeControl);build();controls();}
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);imagePanel.getLayoutParams().height=fullscreen?-1:viewHeight();imagePanel.requestLayout();}
     void build(){
         LinearLayout root=rootLayout=column();root.setBackgroundColor(BG);setContentView(root);
@@ -375,6 +376,11 @@ public final class MainActivity extends Activity {
         for(Button b:groupActions){b.setEnabled(ok);b.setAlpha(ok?1:.45f);}
         refreshPlayAppearance();
     }
+    int deviceThermalStatus(){
+        if(Build.VERSION.SDK_INT<29)return ComputeBackend.THERMAL_UNKNOWN;
+        android.os.PowerManager pm=(android.os.PowerManager)getSystemService(Context.POWER_SERVICE);
+        return pm==null?ComputeBackend.THERMAL_UNKNOWN:pm.getCurrentThermalStatus();
+    }
     void showDeviceReport(String report){
         new AlertDialog.Builder(this).setTitle("Cihaz testi sonucu").setMessage(report)
             .setNeutralButton("Sonucu kopyala",(d,q)->{
@@ -385,7 +391,9 @@ public final class MainActivity extends Activity {
     void runDeviceTest(){
         if(busy)return;start("Cihaz testi hazırlanıyor…");
         work.execute(()->{try{
-            ComputeBackend.Diagnostic result=ComputeBackend.diagnose(AndroidGpu::open,engine::check,this::report);
+            ComputeBackend.Diagnostic result=ComputeBackend.diagnose(AndroidGpu::open,engine::check,this::report,computeControl);
+            // New timing should be visible in the next real preview / export. Drop cache keys, not the source.
+            temporalOwner=null;preparedOwner=null;
             String summary="Net Görüntü "+EvidenceCase.VERSION+"\n"+Build.MANUFACTURER+" "+Build.MODEL+" • Android "+Build.VERSION.RELEASE+" (API "+Build.VERSION.SDK_INT+")\n\n"+result.summary();
             postUi(()->{lastDeviceReport=summary;finish(result.available?"GPU testi başarılı":"CPU kullanılabilir • GPU seçilmedi");showDeviceReport(summary);if(loaded)requestPreview(false,false);});
         }catch(Exception|OutOfMemoryError e){postUi(()->{if(engine.cancelled)finish("Cihaz testi iptal edildi");else fail(e instanceof Exception?(Exception)e:new IOException("Cihaz testi bellek sınırı"));if(loaded)requestPreview(false,false);});}});

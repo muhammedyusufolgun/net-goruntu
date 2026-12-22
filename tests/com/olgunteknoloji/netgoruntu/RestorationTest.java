@@ -96,7 +96,7 @@ public final class RestorationTest {
             public String description(){return "exact test device";}
             public int[] axis(int[] a,int[] k,int w,int h,int dx,int dy)throws Exception{return ComputeBackend.cpu(a,k,w,h,dx,dy,()->{});}
             public void close(){}
-        });
+        },new ComputeBackend.Control(()->0));
         ge.begin();Recipe strict=recipe(Restoration.AUTO).withComputeMode(ComputeBackend.GPU_FULL).withTiming(1,0).alignCrop(W,H);
         require(strict.computeMode==ComputeBackend.GPU_FULL&&strict.withViewport(null).computeMode==ComputeBackend.GPU_FULL&&strict.withHdLimit().computeMode==ComputeBackend.GPU_FULL&&ComputeBackend.validationPolicy(strict.computeMode).contains("every_gpu_pass_full"),"strict recipe lost");
         File strictRaw=new File(dir,"strict.yuv");
@@ -107,9 +107,14 @@ public final class RestorationTest {
             ge.temporalTranscode(src,m,strict,false,comparison,W,H,idx,new File(dir,name+".mp4"),diag,audit,(f,l)->{});
             require(ge.lastGpuPasses>0&&ge.lastGpuFull==ge.lastGpuPasses&&ge.lastGpuSamples==0&&ge.lastGpuDiscarded==0,"strict export counters");
             List<String> rows=Files.readAllLines(audit.toPath());require(rows.size()==N+1,"strict audit rows");
-            for(int i=1;i<rows.size();i++){String[] f=rows.get(i).split("\t");require("GPU".equals(f[19])&&Integer.parseInt(f[21])>0&&f[21].equals(f[22])&&"0".equals(f[23])&&"0".equals(f[24])&&"false".equals(f[25]),"strict audit data");}
+            for(int i=1;i<rows.size();i++){String[] f=rows.get(i).split("\t");require("GPU".equals(f[19])&&Integer.parseInt(f[21])>0&&f[21].equals(f[22])&&"0".equals(f[23])&&"0".equals(f[24])&&"false".equals(f[25])&&"Normal".equals(f[28]),"strict audit data");}
         }
         System.out.println("PASS strict GPU full checks through preview, processed MP4 and comparison audit.");
+        FfEngine hot=new FfEngine(ffmpeg,ffprobe,null,new ComputeBackend.Control(()->4));hot.begin();
+        boolean stopped=false;File abort=new File(dir,"thermal-abort.yuv");
+        try{hot.temporalFrame(src,m,strict,5,N,W,H,abort,diag);}catch(ComputeBackend.ThermalStop expected){stopped=true;}
+        require(stopped&&!abort.exists(),"critical restore wrote output frame");
+        System.out.println("PASS critical thermal stop prevents derived frame output.");
         require(Arrays.equals(original,Files.readAllBytes(src.toPath())),"source changed");
         System.out.println("PASS Wiener, Richardson–Lucy and automatic preview, processed MP4 and reference comparison audit.");
     }

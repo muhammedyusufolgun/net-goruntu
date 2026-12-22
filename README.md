@@ -1,6 +1,11 @@
-# Net Görüntü – Video Çözümleyici 3.7.0
+# Net Görüntü – Video Çözümleyici 3.8.0
 
 Android 9+ • ARM64 ve x86_64 • çevrimdışı video ve CCTV kare inceleme aracı. Paket kimliği `com.olgunteknoloji.netgoruntu`. İnceleme, cihazdaki uygulamaya özel geçici çalışma kopyasında yapılır; internet izni yoktur.
+
+## 3.8.0 uyarlanabilir işlemci profili ve termal koruma
+- Cihaz testiyle başarıyla doğrulanan CPU/GPU medyan süreleri uygulama sürecinde en çok **5 dakika** tutulur. Otomatik mod uygun 128×128 veya 256×256 / 31 katsayı ölçümü varsa, aynı GPU sürücüsü ve bilinen, değişmemiş Android termal durumu için kullanır. İşlem sırasında yeni GPU bağlamı yine dört yönlü tam öz testi geçmek zorundadır. Ölçüm değişen sürücü/durum, süre aşımı, GPU hata/uyuşmazlığı veya yeniden tanılama halinde yenilenir. Termal durum alınamıyorsa önbellek kullanılmaz. Cihaz testi sonrası kare/MP4 önizleme anahtarları yenilenir; kaynak korunur.
+- Android 10+ üzerinde PowerManager termal durumu alınır (santigrat sıcaklık ölçümü değildir). Ciddi (SEVERE) ve üzeri durumda GPU kullanılmaz; optik kurtarma sırasında GPU işi kesilirse geçerli kare CPU ile baştan hesaplanır, işlem boyunca GPU tekrar açılmaz. Kritik (CRITICAL) ve üzeri durumda kurtarma ve cihaz testi durur; eksik türev kare dışarı verilmez. CPU da ısı üretebilir, bu uygulama düzeyindeki kontrol tüm video aşamalarını veya işletim sistemi termal korumasını ikame etmez. Android 9 veya erişilemeyen durumlarda termal bilgi Bilinmiyor gösterilir.
+- Kare TSV'sine fiilen gözlenen termal durum eklenir; otomatik işlemci özetinde yeni veya önbellekteki ölçüm kullanımı yazılır. Adli tam GPU kontrolünün piksel eşitliği kuralları değişmedi. Kontrollü host testleri önbellek geçerliliği, sürücü/durum değişimi, GPU aşırı ısınma simülasyonu, CPU'ya eksiksiz kare dönüşü ve kritik durumda çıktının durdurulmasını kapsar. Gerçek Android termal yükseliş/hız ölçümü cihaz testine bağlıdır.
 
 ## 3.7.0 cihaz tanılama ve tam GPU kontrolü
 - İnceleme hedefi bölümünün altındaki **Cihaz testi (CPU / GPU)** video gerekmeden yerel sentetik örneklerle çalışır. GPU sürücüsü, öz test sonucu, hazırlık süresi, 64×64 / 128×128 / 256×256 alanlarda 31 katsayı ve 256×256'da 7 katsayı için dört yönlü CPU/GPU medyan çekirdek süreleri ve tüm sonuçların eşleşmesi görüntülenir. GPU süreleri tampon aktarımını ve geri okumayı kapsar; bütün video süresi değildir. Destek yoksa/hata olursa kalan ölçümler CPU'da tamamlanır. İptal edilebilir; sonuç elle kopyalanabilir. Video, seri numarası, hesap bilgisi veya ağ erişimi kullanılmaz.

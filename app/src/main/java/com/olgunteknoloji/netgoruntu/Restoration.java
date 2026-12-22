@@ -23,7 +23,7 @@ strictfp final class Restoration {
         return .012+.040*(1-Math.max(0,Math.min(100,strength))/100.0)+.0015*Math.max(0,noise)+(two?.012:0);
     }
     static final class Stats {
-        int wiener,rl,skipped;long changed;String backendSummary="",backendTsv="—\t0\t0\t0\t0\t0\tfalse\t\t";
+        int wiener,rl,skipped;long changed;String backendSummary="",backendTsv="—\t0\t0\t0\t0\t0\tfalse\t\t\tBilinmiyor";
         void merge(Stats s){wiener+=s.wiener;rl+=s.rl;skipped+=s.skipped;changed+=s.changed;}
         String summary(){return "Kurtarma: Wiener "+wiener+" • R–L "+rl+" • Korunan "+skipped+" • "+changed+" luma"+(backendSummary.isEmpty()?"":" • "+backendSummary);}
     }
