@@ -18,10 +18,10 @@ import java.util.zip.*;
 
 /** Private case workspace, byte-for-byte import, hash chained and device-signed audit entries. */
 final class EvidenceCase {
-    static final String VERSION="4.5.0";
+    static final String VERSION="5.0.0";
     final Context context; final File dir,source,diagnostic,metadata,indexBin,indexTsv,audit,engineVersion,publicKey;
     final String id,name; String operator; String sha256="",sha512="",head="GENESIS"; long sourceBytes=0; int seq=0;
-    static final String SESSION="session.chk",STATE="state.chk",KEY_ALIAS="netgoruntu-evidence-v2";
+    static final String SESSION="session.chk",STATE="state.chk",ANCHOR="audit-head.chk",KEY_ALIAS="netgoruntu-evidence-v2";
     final PrivateKey signing; final PublicKey verifying; final String certificatePem;
     EvidenceCase(Context c,String name,String operator,boolean temporary)throws Exception {
         this(c,name,operator,temporary,UUID.randomUUID().toString(),false);
@@ -56,33 +56,49 @@ final class EvidenceCase {
     void persistSession(FfEngine.Meta m,int frames,FfEngine engine)throws Exception{
         JSONObject integrity=new JSONObject();
         for(File f:new File[]{metadata,indexBin,indexTsv,engineVersion})integrity.put(f.getName(),digest(f,engine,null));
-        JSONObject session=new JSONObject().put("schema","netgoruntu-session-v1").put("case_id",id).put("name",name).put("operator",operator)
+        JSONObject session=new JSONObject().put("schema","netgoruntu-session-v2").put("case_id",id).put("name",name).put("operator",operator)
             .put("bytes",sourceBytes).put("sha256",sha256).put("sha512",sha512).put("frames",frames).put("force",m.force)
             .put("sequence",seq).put("head",head).put("fixed_files",integrity);
         if(Double.isFinite(m.duration))session.put("duration",m.duration);
         SessionCheckpoint.write(new File(dir,SESSION),session.toString().getBytes(StandardCharsets.UTF_8),signing);
     }
-    void saveSettings(JSONObject settings)throws Exception{
+    synchronized void saveSettings(JSONObject settings)throws Exception{
         settings.put("case_id",id).put("audit_sequence",seq).put("audit_head",head);SessionCheckpoint.write(new File(dir,STATE),settings.toString().getBytes(StandardCharsets.UTF_8),signing);
     }
-    static void requireDigest(File f,JSONObject expected,FfEngine engine)throws Exception{
-        JSONObject actual=digest(f,engine,null);
-        if(actual.getLong("bytes")!=expected.getLong("bytes")||!actual.getString("sha256").equals(expected.getString("sha256"))||!actual.getString("sha512").equals(expected.getString("sha512")))throw new SecurityException("Oturum dosyası doğrulanamadı: "+f.getName());
+    static void requireSameDigest(JSONObject actual,JSONObject expected,String label)throws Exception {
+        if(actual.getLong("bytes")!=expected.getLong("bytes")||!actual.getString("sha256").equals(expected.getString("sha256"))||!actual.getString("sha512").equals(expected.getString("sha512")))throw new SecurityException("Dosya doğrulanamadı: "+label);
     }
-    JSONObject verifyAudit(JSONObject checkpoint,FfEngine engine)throws Exception{
-        int checkpointSeq=checkpoint.getInt("sequence");String checkpointHead=checkpoint.getString("head");boolean found=false;JSONObject fast=null;Signature signature=Signature.getInstance("SHA256withECDSA");
+    static void requireDigest(File f,JSONObject expected,FfEngine engine)throws Exception{
+        requireSameDigest(digest(f,engine,null),expected,f.getName());
+    }
+    void persistAnchor()throws Exception{
+        JSONObject a=new JSONObject().put("schema","netgoruntu-audit-anchor-v1").put("case_id",id).put("sequence",seq).put("head",head);
+        SessionCheckpoint.write(new File(dir,ANCHOR),a.toString().getBytes(StandardCharsets.UTF_8),signing);
+    }
+    SessionCheckpoint.Anchor readAnchor(boolean required)throws Exception{
+        File a=new File(dir,ANCHOR);
+        if(!a.exists()&&!required)return null;
+        JSONObject v=new JSONObject(new String(SessionCheckpoint.read(a,verifying),StandardCharsets.UTF_8));
+        if(!"netgoruntu-audit-anchor-v1".equals(v.getString("schema"))||!id.equals(v.getString("case_id")))throw new SecurityException("Günlük kontrol noktası geçersiz.");
+        return new SessionCheckpoint.Anchor(v.getLong("sequence"),v.getString("head"));
+    }
+    JSONObject verifyAudit(JSONObject checkpoint,JSONObject settings,boolean requireAnchor,FfEngine engine)throws Exception{
+        SessionCheckpoint.Anchor initial=new SessionCheckpoint.Anchor(checkpoint.getLong("sequence"),checkpoint.getString("head"));
+        SessionCheckpoint.Anchor rolling=readAnchor(requireAnchor);
+        SessionCheckpoint.Anchor state=settings==null?null:new SessionCheckpoint.Anchor(settings.getLong("audit_sequence"),settings.getString("audit_head"));
+        JSONObject fast=null;Signature signature=Signature.getInstance("SHA256withECDSA");
         try(BufferedReader in=new BufferedReader(new InputStreamReader(new FileInputStream(audit),StandardCharsets.UTF_8))){
             String line;while((line=in.readLine())!=null){
                 engine.check();if(line.length()>8*1024*1024)throw new IOException("İşlem günlüğü satırı sınırı aşıldı.");
                 JSONObject e=new JSONObject(line);String payload=e.getString("payload");byte[] raw=payload.getBytes(StandardCharsets.UTF_8);JSONObject p=new JSONObject(payload);
                 String hash=sha("SHA-256",raw);signature.initVerify(verifying);signature.update(raw);
                 if(!hash.equals(e.getString("sha256"))||p.getInt("sequence")!=seq+1||!id.equals(p.getString("case_id"))||!head.equals(p.getString("previous_sha256"))||!signature.verify(Base64.decode(e.getString("signature_ecdsa_sha256"),Base64.NO_WRAP)))throw new SecurityException("İmzalı işlem günlüğü doğrulanamadı.");
-                seq++;head=hash;if(seq==checkpointSeq)found=checkpointHead.equals(head);
+                seq++;head=hash;initial.observe(seq,head);if(rolling!=null)rolling.observe(seq,head);if(state!=null)state.observe(seq,head);
                 if("FAST_INDEX_CREATED".equals(p.optString("event")))fast=p.getJSONObject("details").getJSONObject("digest");
                 if("FAST_INDEX_REJECTED".equals(p.optString("event")))fast=null;
             }
         }
-        if(!found)throw new SecurityException("Oturum günlüğü eksik veya değiştirilmiş.");
+        initial.requireSeen();if(rolling!=null)rolling.requireSeen();if(state!=null)state.requireSeen();
         return fast;
     }
     void pruneDerived()throws IOException{
@@ -95,7 +111,8 @@ final class EvidenceCase {
     static Recovered recover(Context c,String id,FfEngine engine,FfEngine.Progress progress)throws Exception{
         File folder=caseDirectory(c,id);PublicKey pub=keys(false).getCertificate(KEY_ALIAS).getPublicKey();
         JSONObject j=new JSONObject(new String(SessionCheckpoint.read(new File(folder,SESSION),pub),StandardCharsets.UTF_8));
-        if(!"netgoruntu-session-v1".equals(j.getString("schema"))||!id.equals(j.getString("case_id")))throw new SecurityException("Oturum kimliği uyuşmuyor.");
+        boolean newSession="netgoruntu-session-v2".equals(j.getString("schema"));
+        if((!newSession&&!"netgoruntu-session-v1".equals(j.getString("schema")))||!id.equals(j.getString("case_id")))throw new SecurityException("Oturum kimliği uyuşmuyor.");
         EvidenceCase e=new EvidenceCase(c,j.getString("name"),j.getString("operator"),false,id,true);
         e.sourceBytes=j.getLong("bytes");e.sha256=j.getString("sha256");e.sha512=j.getString("sha512");
         e.verifyOriginal(engine,(f,l)->progress.update(.65*f,"Saklanan kaynak doğrulanıyor"));
@@ -103,7 +120,16 @@ final class EvidenceCase {
         JSONObject files=j.getJSONObject("fixed_files");
         for(File f:new File[]{e.metadata,e.indexBin,e.indexTsv,e.engineVersion}){engine.check();requireDigest(f,files.getJSONObject(f.getName()),engine);}
         progress.update(.8,"İmzalı işlem zinciri doğrulanıyor");
-        JSONObject fast=e.verifyAudit(j,engine);
+        JSONObject settings=null;File state=new File(e.dir,STATE);boolean stateRejected=false;
+        if(state.isFile())try{
+            JSONObject v=new JSONObject(new String(SessionCheckpoint.read(state,e.verifying),StandardCharsets.UTF_8));
+            if(!id.equals(v.getString("case_id")))throw new SecurityException("Oturum ayarı kimliği uyuşmuyor.");
+            settings=v;
+        }catch(Exception ex){stateRejected=true;}
+        JSONObject fast=e.verifyAudit(j,settings,newSession,engine);
+        if(stateRejected)e.append("SESSION_SETTINGS_REJECTED",new JSONObject().put("reason","state_integrity"));
+        // Upgrade successfully verified legacy descriptors; a future missing anchor is a failure.
+        if(!newSession){e.persistAnchor();j.put("schema","netgoruntu-session-v2");SessionCheckpoint.write(new File(folder,SESSION),j.toString().getBytes(StandardCharsets.UTF_8),e.signing);}
         int frames=j.getInt("frames");
         if(frames<1||e.indexBin.length()!=(long)frames*FfEngine.RECORD)throw new SecurityException("Kare dizini boyutu uyuşmuyor.");
         File hashFile=new File(e.dir,FfEngine.FAST_HASH_FILE);
@@ -113,11 +139,6 @@ final class EvidenceCase {
         FfEngine.Meta m=FfEngine.metaFromJson(new JSONObject(new String(read(e.metadata),StandardCharsets.UTF_8)),j.getString("force"));
         if(j.has("duration"))m.duration=j.getDouble("duration");
         if(m.width<=0||m.height<=0)throw new IOException("Saklanan video bilgisi geçersiz.");
-        JSONObject settings=null;File state=new File(e.dir,STATE);
-        if(state.isFile())try{
-            JSONObject v=new JSONObject(new String(SessionCheckpoint.read(state,e.verifying),StandardCharsets.UTF_8));if(id.equals(v.getString("case_id")))settings=v;
-        }catch(Exception ex){e.append("SESSION_SETTINGS_REJECTED",new JSONObject().put("reason","state_integrity"));}
-        if(settings!=null&&(settings.optInt("audit_sequence",0)>e.seq||(settings.optInt("audit_sequence",0)==e.seq&&!e.head.equals(settings.optString("audit_head","")))))throw new SecurityException("Son imzalı ayar kaydından sonra işlem günlüğü eksilmiş.");
         e.pruneDerived();e.append("SESSION_RECOVERED",new JSONObject().put("verified_source_and_index",true).put("settings_restored",settings!=null));
         progress.update(1,"Oturum doğrulandı");return new Recovered(e,m,frames,settings);
     }
@@ -129,7 +150,7 @@ final class EvidenceCase {
     synchronized void append(String event,JSONObject details)throws Exception {
         JSONObject p=new JSONObject().put("sequence",seq+1).put("previous_sha256",head).put("case_id",id).put("event",event).put("operator",operator).put("utc",java.time.Instant.ofEpochMilli(System.currentTimeMillis()).toString()).put("time_zone",java.time.ZoneId.systemDefault().toString()).put("elapsed_realtime_ns",SystemClock.elapsedRealtimeNanos()).put("clock_source","device system clock (not trusted/TSA)").put("device_manufacturer",Build.MANUFACTURER).put("device_model",Build.MODEL).put("android",Build.VERSION.RELEASE).put("sdk_int",Build.VERSION.SDK_INT).put("application_version",VERSION).put("details",details==null?new JSONObject():details);
         String payload=p.toString();byte[] raw=payload.getBytes(StandardCharsets.UTF_8);String hash=sha("SHA-256",raw);JSONObject e=new JSONObject().put("payload",payload).put("sha256",hash).put("signature_ecdsa_sha256",sign(raw));
-        try(FileOutputStream out=new FileOutputStream(audit,true)){out.write((e.toString()+"\n").getBytes(StandardCharsets.UTF_8));out.getFD().sync();}seq++;head=hash;
+        try(FileOutputStream out=new FileOutputStream(audit,true)){out.write((e.toString()+"\n").getBytes(StandardCharsets.UTF_8));out.getFD().sync();}seq++;head=hash;persistAnchor();
     }
     void copyImport(Uri uri,long size,FfEngine engine,FfEngine.Progress progress)throws Exception {
         try(InputStream in=context.getContentResolver().openInputStream(uri)){copyImport(in,size==0?-1:size,Long.MAX_VALUE,engine,progress,"Salt okunur çalışma kopyası oluşturuluyor");}
@@ -148,7 +169,10 @@ final class EvidenceCase {
     static JSONObject digest(File f,FfEngine engine,FfEngine.Progress progress)throws Exception{MessageDigest a=MessageDigest.getInstance("SHA-256"),b=MessageDigest.getInstance("SHA-512");long count=0;try(InputStream in=new FileInputStream(f)){byte[] q=new byte[1024*1024];int n;while((n=in.read(q))!=-1){if(engine!=null)engine.check();a.update(q,0,n);b.update(q,0,n);count+=n;if(progress!=null)progress.update(f.length()>0?count/(double)f.length():1,"Hash doğrulanıyor");}}return new JSONObject().put("bytes",count).put("sha256",hex(a.digest())).put("sha512",hex(b.digest()));}
     JSONObject verifyOriginal(FfEngine engine,FfEngine.Progress progress)throws Exception{JSONObject hash=digest(source,engine,progress);if(sourceBytes!=hash.getLong("bytes")||!sha256.equals(hash.getString("sha256"))||!sha512.equals(hash.getString("sha512")))throw new SecurityException("Çalışma kopyasının bütünlüğü değişmiş; çıktı durduruldu.");return hash;}
     static JSONObject transfer(Context context,File f,Uri uri,FfEngine engine,FfEngine.Progress progress)throws Exception {
-        JSONObject sourceDigest=digest(f,engine,null);long expected=sourceDigest.getLong("bytes");
+        return transfer(context,f,uri,engine,progress,null);
+    }
+    static JSONObject transfer(Context context,File f,Uri uri,FfEngine engine,FfEngine.Progress progress,JSONObject prepared)throws Exception {
+        JSONObject sourceDigest=digest(f,engine,null);if(prepared!=null)requireSameDigest(sourceDigest,prepared,f.getName());long expected=sourceDigest.getLong("bytes");
         MessageDigest written=MessageDigest.getInstance("SHA-256");long done=0;
         // A SAF provider may choose not to support readback. A mismatch is never success.
         try(InputStream in=new FileInputStream(f);OutputStream out=context.getContentResolver().openOutputStream(uri,"wt")){
@@ -171,11 +195,13 @@ final class EvidenceCase {
         return sourceDigest.put("destination_readback_sha256_verified",checked).put("destination_readback_sha512_verified",checked).put("destination_bytes_written",done);
     }
     JSONObject copyToUri(File f,Uri uri,FfEngine engine,FfEngine.Progress progress)throws Exception {return transfer(context,f,uri,engine,progress);}
+    JSONObject copyToUri(File f,Uri uri,FfEngine engine,FfEngine.Progress progress,JSONObject prepared)throws Exception {return transfer(context,f,uri,engine,progress,prepared);}
     static void zipFile(ZipOutputStream z,File f,String name,FfEngine engine)throws Exception {z.putNextEntry(new ZipEntry(name));try(InputStream in=new FileInputStream(f)){byte[] b=new byte[1024*1024];int n;while((n=in.read(b))!=-1){engine.check();z.write(b,0,n);}}z.closeEntry();}
     static void zipText(ZipOutputStream z,String name,String s)throws IOException{z.putNextEntry(new ZipEntry(name));z.write(s.getBytes(StandardCharsets.UTF_8));z.closeEntry();}
     /** Persist a compact verification record without retaining the source/MP4.
      * The exact signed manifest hashes the audit, metadata and frame log. */
     File verificationReceipt(File mp4,JSONObject exported,JSONObject details,FfEngine engine)throws Exception{
+        requireSameDigest(exported,details.getJSONObject("prepared_output_digest"),"MP4");
         File history=new File(context.getFilesDir(),"verification");
         if(!history.isDirectory()&&!history.mkdirs())throw new IOException("Doğrulama klasörü oluşturulamadı.");
         String name="Net-Goruntu-Dogrulama-"+id+"-"+System.currentTimeMillis()+".zip";

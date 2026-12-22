@@ -69,6 +69,13 @@ def verify(receipt, source, output, pinned_key=None):
         for path, expected, label in [(source,manifest['source_reference'],'Kaynak'),(output,manifest['output'],'MP4')]:
             with open(path,'rb') as stream:
                 same(digest(stream),expected,label)
+        # New receipts bind the exact decoded-and-verified MP4 to the signed preparation event.
+        is_v5 = str(manifest.get('version','')).split('.')[0] == '5'
+        prepared = manifest.get('processing', {}).get('prepared_output_digest')
+        if is_v5:
+            require(isinstance(prepared, dict), 'Hazırlanan MP4 hash kaydı eksik')
+            same({k:manifest['output'][k] for k in ('bytes','sha256','sha512')}, prepared, 'Hazırlanan MP4')
+        prepared_seen = exported_seen = False
         prior, seq = 'GENESIS', 0
         with z.open('audit.jsonl') as stream:
             while True:
@@ -85,8 +92,16 @@ def verify(receipt, source, output, pinned_key=None):
                         and payload['previous_sha256'] == prior and payload['case_id'] == manifest['case_id'],
                         'Günlük zinciri uyuşmuyor: ' + str(seq))
                 signature(raw,entry['signature_ecdsa_sha256'])
+                if is_v5:
+                    details = payload.get('details', {})
+                    if payload.get('event') == 'MP4_PREPARED' and details == manifest['processing']:
+                        prepared_seen = True
+                    if prepared_seen and payload.get('event') == 'MP4_EXPORTED' and details == manifest['output']:
+                        exported_seen = True
                 prior = current
         require(seq == manifest['audit_entries'] and prior == manifest['audit_head_sha256'], 'Günlük sonu uyuşmuyor')
+        if is_v5:
+            require(prepared_seen and exported_seen, 'İmzalı hazırlama/aktarım kaydı uyuşmuyor')
         return fingerprint, seq
 
 def main():
@@ -109,3 +124,4 @@ def main():
 
 if __name__ == '__main__':
     sys.exit(main())
+

@@ -43,3 +43,26 @@ with tempfile.TemporaryDirectory() as work:
     (d/'source').write_bytes(b'bad')
     assert subprocess.run(command).returncode != 0
     print('PASS receipt verification and tamper detection')
+
+
+    # Signed v5 manifest must trace the output to the prepared and exported events.
+    (d/'source').write_bytes(source)
+    details = dict(recipe={'sharpness':20},prepared_output_digest=digest(output))
+    output_details = dict(**digest(output),destination_readback_sha256_verified=True)
+    def v5_package(preparation, processing):
+        prior = 'GENESIS'
+        lines = []
+        for seq, event, data in [(1,'MP4_PREPARED',preparation),(2,'MP4_EXPORTED',output_details)]:
+            raw = json.dumps(dict(sequence=seq,previous_sha256=prior,case_id='case',event=event,details=data))
+            prior = hashlib.sha256(raw.encode()).hexdigest()
+            lines.append(json.dumps(dict(payload=raw,sha256=prior,signature_ecdsa_sha256=sign(raw.encode()))))
+        v5_files = {**files,'audit.jsonl':('\n'.join(lines)+'\n').encode()}
+        v5_manifest = dict(manifest, version='5.0.0', output=output_details, processing=processing,
+                           audit_entries=2, audit_head_sha256=prior, files={n:digest(b) for n,b in v5_files.items()})
+        raw = json.dumps(v5_manifest).encode()
+        return {**v5_files,'manifest.json':raw,'manifest.sig.base64':sign(raw).encode(),'VERIFY.txt':b'notice'}
+    write(v5_package(details,details)); assert subprocess.run(command).returncode == 0
+    write(v5_package(dict(details, recipe={'sharpness':30}),details)); assert subprocess.run(command).returncode != 0
+    bad_details = dict(details,prepared_output_digest=digest(b'changed'))
+    write(v5_package(bad_details,bad_details)); assert subprocess.run(command).returncode != 0
+    print('PASS version 5 prepared output digest and signed event linkage')

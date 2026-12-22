@@ -20,6 +20,14 @@ public final class SessionCheckpointTest {
   rejected(dest,other.getPublic());byte[] good=Files.readAllBytes(dest.toPath()),bad=good.clone();bad[12]^=1;Files.write(dest.toPath(),bad);rejected(dest,key.getPublic());
   Files.write(dest.toPath(),Arrays.copyOf(good,good.length-4));rejected(dest,key.getPublic());
   Files.write(dest.toPath(),Arrays.copyOf(good,good.length+1));rejected(dest,key.getPublic());
+  String h="a".repeat(64),otherHash="b".repeat(64);
+  SessionCheckpoint.Anchor anchor=new SessionCheckpoint.Anchor(2,h);
+  anchor.observe(1,otherHash);anchor.observe(2,h);anchor.observe(3,otherHash);anchor.requireSeen();
+  boolean shortRejected=false;try{SessionCheckpoint.Anchor a=new SessionCheckpoint.Anchor(2,h);a.observe(1,otherHash);a.requireSeen();}catch(SecurityException ex){shortRejected=true;}
+  require(shortRejected,"truncation before last signed anchor accepted");
+  boolean mismatchRejected=false;try{new SessionCheckpoint.Anchor(2,h).observe(2,otherHash);}catch(SecurityException ex){mismatchRejected=true;}
+  require(mismatchRejected,"modified anchor accepted");
+  System.out.println("PASS rolling signed audit anchor: valid suffix, truncated prefix and wrong hash.");
   System.out.println("PASS signed session checkpoint: atomic replacement, partial write resilience, wrong key, modified/truncated/trailing-data rejection.");
  }
 }

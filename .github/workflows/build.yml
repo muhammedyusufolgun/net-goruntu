@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: 'Require configured persistent release signing credentials'
+        description: 'Require persistent signing credentials and pinned SHA-256 certificate'
         type: boolean
         default: false
 permissions:
@@ -29,8 +29,9 @@ jobs:
           KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
           SIGNING_ALIAS: ${{ secrets.SIGNING_ALIAS }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+          SIGNING_CERT_SHA256: ${{ secrets.SIGNING_CERT_SHA256 }}
         run: |
-          test -n "$KEYSTORE_B64" && test -n "$SIGNING_ALIAS" && test -n "$SIGNING_PASSWORD" || { echo 'Persistent release signing credentials are required.'; exit 1; }
+          test -n "$KEYSTORE_B64" && test -n "$SIGNING_ALIAS" && test -n "$SIGNING_PASSWORD" && [[ "$SIGNING_CERT_SHA256" =~ ^[a-fA-F0-9]{64}$ ]] || { echo 'Persistent release signing credentials are required.'; exit 1; }
       - name: SDK and NDK
         run: |
           SDK="$RUNNER_TEMP/netg-sdk"
@@ -55,7 +56,7 @@ jobs:
           TMP="$RUNNER_TEMP/java-preflight"
           mkdir -p "$TMP/gen" "$TMP/classes"
           "$TOOLS/aapt2" compile --dir app/src/main/res -o "$TMP/resources.zip"
-          "$TOOLS/aapt2" link -I "$ANDROID_SDK_ROOT/platforms/android-35/android.jar" --manifest app/src/main/AndroidManifest.xml --java "$TMP/gen" --version-code 28 --version-name 4.5.0 -o "$TMP/base.apk" "$TMP/resources.zip"
+          "$TOOLS/aapt2" link -I "$ANDROID_SDK_ROOT/platforms/android-35/android.jar" --manifest app/src/main/AndroidManifest.xml --java "$TMP/gen" --version-code 29 --version-name 5.0.0 -o "$TMP/base.apk" "$TMP/resources.zip"
           javac -encoding UTF-8 -source 8 -target 8 -classpath "$ANDROID_SDK_ROOT/platforms/android-35/android.jar" -d "$TMP/classes" $(find app/src/main/java "$TMP/gen" -name '*.java')
       - name: Offline UI and manifest regression
         run: |
@@ -76,6 +77,7 @@ jobs:
           tests/gpu.sh
           python3 tests/test_verify_receipt.py
           tests/session.sh
+          tests/release-policy.sh
       - name: Build native codecs
         run: |
           native/build-codecs.sh arm64-v8a
@@ -91,9 +93,11 @@ jobs:
           done
       - name: Build signed APK
         env:
+          REQUIRE_RELEASE_SIGNING: ${{ inputs.release && '1' || '0' }}
           KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
           SIGNING_ALIAS: ${{ secrets.SIGNING_ALIAS }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+          SIGNING_CERT_SHA256: ${{ secrets.SIGNING_CERT_SHA256 }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
             printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/netgoruntu.jks"
@@ -115,6 +119,7 @@ jobs:
           path: |
             Net-Goruntu.apk
             SHA256SUMS.txt
+            BUILD-INFO.txt
       - uses: actions/upload-artifact@v4
         with:
           name: Net-Goruntu-Codec-Sources

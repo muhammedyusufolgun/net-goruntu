@@ -840,6 +840,7 @@ public final class MainActivity extends Activity {
                     if(r.temporalEnabled())details.put("requested_temporal_window",r.temporalWindow()).put("effective_temporal_window",engine.lastEffectiveTemporalWindow).put("temporal_log",temporalAudit.getName()).put("temporal_log_digest",EvidenceCase.digest(temporalAudit,engine,null));
                     if(r.restorationEnabled())details.put("restoration_compute_summary",engine.lastComputeStatus).put("restoration_gpu_passes",engine.lastGpuPasses).put("restoration_cpu_passes",engine.lastCpuPasses).put("restoration_gpu_full_checks",engine.lastGpuFull).put("restoration_gpu_sample_checks",engine.lastGpuSamples).put("restoration_gpu_discarded_passes",engine.lastGpuDiscarded).put("restoration_area_fallback_frames",engine.lastRestorationAreaFallbackFrames);
                     if(r.trackingEnabled())details.put("tracking_valid_frames",engine.lastTrackValid).put("tracking_held_frames",in.total-engine.lastTrackValid);
+                    if(forSave)details.put("prepared_output_digest",EvidenceCase.digest(output,engine,(f,l)->report(.94+.05*f,"Hazırlanan MP4 hashleniyor")));
                     in.ec.append(targetMode==2?"MP4_COMPARISON_PREPARED":targetMode==0?"MP4_REFERENCE_PREPARED":"MP4_PREPARED",details);
                     preparedFiles[cacheSlot]=output;preparedKeys[cacheSlot]=key;preparedDetails[cacheSlot]=details;
             }
@@ -881,8 +882,9 @@ public final class MainActivity extends Activity {
             if(details==null)throw new IOException("İşlem reçetesi eksik; MP4 yeniden hazırlanmalı.");
             ec.verifyOriginal(engine,(f,l)->report(.15*f,l));
             JSONObject result;
-            try{result=ec.copyToUri(file,target,engine,(f,l)->report(.15+.7*f,l));}
+            try{result=ec.copyToUri(file,target,engine,(f,l)->report(.15+.7*f,l),details.getJSONObject("prepared_output_digest"));}
             catch(Exception transferError){
+                if(transferError instanceof SecurityException){preparedFiles[3]=null;preparedKeys[3]="";}
                 try{ec.append("MP4_TRANSFER_INCOMPLETE",new JSONObject().put("local_mp4_preserved",file.isFile()).put("target_may_be_partial",true).put("reason",String.valueOf(transferError.getMessage())));}catch(Exception logError){transferError.addSuppressed(logError);}
                 throw new IOException("Aktarım tamamlanmadı; hedefte eksik dosya kalmış olabilir. Yerel MP4 kopyası korundu. Kaydet ile yeniden deneyin. "+transferError.getMessage(),transferError);
             }
